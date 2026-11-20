@@ -1,0 +1,48 @@
+"""
+Application Configuration and Settings Module.
+
+Centralizes all directory paths, hyperparameter settings,
+and environment variables loaded from the .env file.
+"""
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Load environment variables from .env file at the project root
+ROOT_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT_DIR / ".env")
+
+# ---------------------------------------------------------
+# Storage & Directory Paths
+# ---------------------------------------------------------
+UPLOAD_DIR = ROOT_DIR / os.getenv("UPLOAD_DIR", "data/uploaded_papers")
+PROCESSED_DIR = ROOT_DIR / os.getenv("PROCESSED_DIR", "data/processed")
+CHROMA_DIR = ROOT_DIR / os.getenv("CHROMA_DIR", "database/chroma_db")
+
+# Ensure required directories exist
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+CHROMA_DIR.mkdir(parents=True, exist_ok=True)
+
+# ---------------------------------------------------------
+# Embedding & Vector Database Settings
+# ---------------------------------------------------------
+EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "all-MiniLM-L6-v2")
+CHROMA_COLLECTION_NAME = "research_papers"
+
+# ---------------------------------------------------------
+# Chunking Hyperparameters
+# ---------------------------------------------------------
+# Chunk size represents approximate character or word count per segment
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", 500))
+# Overlap ensures context continuity across chunk boundaries
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", 100))
+
+# ---------------------------------------------------------
+# LLM Provider Configuration
+# ---------------------------------------------------------
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").lower()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")

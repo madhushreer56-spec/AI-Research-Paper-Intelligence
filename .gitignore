@@ -1,0 +1,37 @@
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv/
+
+# Byte-compiled / optimized files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment Variables
+.env
+
+# Local ChromaDB Vector Store
+database/chroma_db/
+.chroma/
+
+# User Data and Processed Artifacts
+data/uploaded_papers/*
+!data/uploaded_papers/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Pytest & Cache
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Streamlit Local Runtime
+.streamlit/secrets.toml
+
+# IDE & OS files
+.vscode/
+.idea/
+*.DS_Store
+Thumbs.db
