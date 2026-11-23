@@ -3,10 +3,11 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 3: Text Cleaning, Sliding-Window Chunking & Metadata Preservation
+Phase 4: Embedding Generation Using Sentence Transformers (all-MiniLM-L6-v2)
 """
 
 import streamlit as st
+import numpy as np
 from pathlib import Path
 
 from config.settings import (
@@ -27,6 +28,7 @@ from src.pdf_processor import (
 )
 from src.text_cleaner import clean_text
 from src.text_chunker import TextChunker
+from src.embeddings import EmbeddingService, EmbeddingError
 from utils.helpers import format_file_size
 
 # -----------------------------------------------------------------------------
@@ -95,12 +97,12 @@ st.markdown(
         text-align: center;
     }
     .metric-number {
-        font-size: 1.5rem;
+        font-size: 1.4rem;
         font-weight: 700;
         color: #4da6ff;
     }
     .metric-label {
-        font-size: 0.8rem;
+        font-size: 0.75rem;
         color: #a0aec0;
         text-transform: uppercase;
         letter-spacing: 0.5px;
@@ -112,6 +114,15 @@ st.markdown(
         border-radius: 6px;
         padding: 12px;
         margin-bottom: 10px;
+    }
+    .vector-box {
+        background-color: #111827;
+        border: 1px solid #374151;
+        border-radius: 6px;
+        padding: 14px;
+        font-family: monospace;
+        font-size: 0.85rem;
+        color: #10b981;
     }
     </style>
     """,
@@ -127,6 +138,9 @@ if "processed_papers" not in st.session_state:
 if "paper_chunks" not in st.session_state:
     st.session_state.paper_chunks = {}  # doc_id -> list of chunk dictionaries
 
+if "paper_embeddings" not in st.session_state:
+    st.session_state.paper_embeddings = {}  # doc_id -> list of chunks with embeddings
+
 # -----------------------------------------------------------------------------
 # 3. Sidebar Navigation & System Telemetry
 # -----------------------------------------------------------------------------
@@ -134,6 +148,7 @@ total_papers = len(st.session_state.processed_papers)
 total_pages = sum(p["total_pages"] for p in st.session_state.processed_papers.values())
 total_chars = sum(p["total_characters"] for p in st.session_state.processed_papers.values())
 total_chunks = sum(len(c) for c in st.session_state.paper_chunks.values())
+total_embeddings = sum(len(e) for e in st.session_state.paper_embeddings.values())
 
 with st.sidebar:
     st.image(
@@ -159,7 +174,7 @@ with st.sidebar:
 
     st.markdown("---")
     st.subheader("📊 Document Telemetry")
-    col_sb1, col_sb2, col_sb3 = st.columns(3)
+    col_sb1, col_sb2 = st.columns(2)
     with col_sb1:
         st.markdown(
             f"""
@@ -180,12 +195,24 @@ with st.sidebar:
             """,
             unsafe_allow_html=True,
         )
+
+    col_sb3, col_sb4 = st.columns(2)
     with col_sb3:
         st.markdown(
             f"""
-            <div class="metric-box">
+            <div class="metric-box" style="margin-top:10px;">
                 <div class="metric-number">{total_chunks}</div>
                 <div class="metric-label">Chunks</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with col_sb4:
+        st.markdown(
+            f"""
+            <div class="metric-box" style="margin-top:10px;">
+                <div class="metric-number">{total_embeddings}</div>
+                <div class="metric-label">Vectors</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -194,6 +221,7 @@ with st.sidebar:
     st.markdown("---")
     st.subheader("⚙️ System Configuration")
     st.write(f"**Embedding Model:** `{EMBEDDING_MODEL_NAME}`")
+    st.write(f"**Vector Dimensions:** `384`")
     st.write(f"**LLM Provider:** `{LLM_PROVIDER.upper()}`")
     st.write(f"**Default Chunk Size:** `{CHUNK_SIZE}` chars")
     st.write(f"**Default Overlap:** `{CHUNK_OVERLAP}` chars")
@@ -201,7 +229,7 @@ with st.sidebar:
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 3 Active:</b> Text cleaning, sliding-window chunking, and metadata preservation active."
+        "<b>Phase 4 Active:</b> Local Sentence Transformers embeddings (384-d) operational."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -266,7 +294,7 @@ if navigation_choice == "🏠 Home Dashboard":
             PDF[1. PDF Research Papers] --> Extract[2. PyMuPDF Text Extractor]
             Extract --> Clean[3. Text Normalizer]
             Clean --> Chunk[4. Sliding Window Chunker with Page Metadata]
-            Chunk --> Embed[5. Sentence-Transformers Embeddings]
+            Chunk --> Embed[5. Sentence-Transformers: all-MiniLM-L6-v2]
             Embed --> VectorDB[(6. ChromaDB Persistent Vector Store)]
             Query[User Question] --> QEmbed[Vectorize Query]
             QEmbed --> Search[Semantic Vector Search]
@@ -285,17 +313,18 @@ if navigation_choice == "🏠 Home Dashboard":
         1. **Upload Papers:** Go to **Upload Research Papers** and upload scientific PDF files.
         2. **Extract & Clean:** PyMuPDF extracts page text with 1-based indexing, sanitizing line breaks and unprintable tokens.
         3. **Generate Chunks:** Text is split using an isolated page-level sliding window with metadata preservation.
-        4. **Query & Chat (Phase 6):** Ask domain-specific research questions with verifiable page citations.
+        4. **Vectorize:** Sentence Transformers (`all-MiniLM-L6-v2`) converts chunks into normalized 384-dimensional vectors.
+        5. **Query & Chat (Phase 6):** Ask domain-specific research questions with verifiable page citations.
         """
     )
 
 elif navigation_choice == "📤 Upload Research Papers":
-    st.header("📤 Research Paper Upload, Ingestion & Chunking")
+    st.header("📤 Research Paper Upload, Ingestion & Vectorization")
     st.markdown(
         "Upload one or more academic research papers in PDF format. "
         "The system validates document headers, checks encryption and integrity, "
-        "stores files safely without overwrite collisions, extracts page text, and "
-        "generates overlapping chunks tagged with page metadata."
+        "stores files safely without overwrite collisions, extracts page text, "
+        "generates overlapping chunks, and creates dense vector embeddings."
     )
 
     # 1. PDF Upload widget supporting multi-file uploads
@@ -328,14 +357,17 @@ elif navigation_choice == "📤 Upload Research Papers":
                 help="Overlapping characters between adjacent chunks to maintain context continuity.",
             )
 
-    col_btn1, col_btn2 = st.columns([1, 4])
+    col_btn1, col_btn2, col_btn3 = st.columns([2, 2, 2])
     with col_btn1:
-        process_clicked = st.button("⚡ Extract & Process", type="primary", use_container_width=True)
+        process_clicked = st.button("⚡ Extract & Chunk Papers", type="primary", use_container_width=True)
     with col_btn2:
+        embed_all_clicked = st.button("🧠 Vectorize All Chunks", use_container_width=True)
+    with col_btn3:
         if st.session_state.processed_papers:
-            if st.button("🗑️ Clear Extracted Papers & Chunks", use_container_width=False):
+            if st.button("🗑️ Clear All Ingested Papers", use_container_width=True):
                 st.session_state.processed_papers = {}
                 st.session_state.paper_chunks = {}
+                st.session_state.paper_embeddings = {}
                 st.rerun()
 
     # 2. Execution when user triggers extraction
@@ -384,12 +416,30 @@ elif navigation_choice == "📤 Upload Research Papers":
                 st.success(f"✅ Successfully ingested {success_count} research paper(s) and generated chunks!")
                 st.rerun()
 
-    # 3. Display Repository of Ingested Research Papers
+    # 3. Execution when user triggers vectorization for all papers
+    if embed_all_clicked:
+        if not st.session_state.paper_chunks:
+            st.warning("⚠️ No chunks available to vectorize. Please extract papers first.")
+        else:
+            embedding_service = EmbeddingService()
+            total_embedded_count = 0
+            with st.spinner(f"Vectorizing chunks using Sentence Transformers ({EMBEDDING_MODEL_NAME})..."):
+                for doc_id, chunks in st.session_state.paper_chunks.items():
+                    if chunks:
+                        enriched = embedding_service.embed_chunks(chunks)
+                        st.session_state.paper_embeddings[doc_id] = enriched
+                        st.session_state.paper_chunks[doc_id] = enriched
+                        total_embedded_count += len(enriched)
+
+            st.success(f"✅ Generated {total_embedded_count} dense 384-d embeddings across {len(st.session_state.paper_chunks)} paper(s)!")
+            st.rerun()
+
+    # 4. Display Repository of Ingested Research Papers
     st.markdown("---")
     st.subheader(f"📚 Ingested Research Papers ({len(st.session_state.processed_papers)})")
 
     if not st.session_state.processed_papers:
-        st.info("No research papers uploaded yet. Select PDF files above and click **⚡ Extract & Process**.")
+        st.info("No research papers uploaded yet. Select PDF files above and click **⚡ Extract & Chunk Papers**.")
     else:
         # Display summary telemetry cards
         col_m1, col_m2, col_m3, col_m4 = st.columns(4)
@@ -398,18 +448,21 @@ elif navigation_choice == "📤 Upload Research Papers":
         with col_m2:
             st.metric("Total Pages Extracted", total_pages)
         with col_m3:
-            st.metric("Total Characters Extracted", f"{total_chars:,}")
-        with col_m4:
             st.metric("Total Chunks Created", f"{total_chunks:,}")
+        with col_m4:
+            st.metric("Embeddings Generated", f"{total_embeddings:,}")
 
-        st.markdown("### 📄 Document Inspection, Page Viewer & Semantic Chunks")
+        st.markdown("### 📄 Document Inspection, Page Viewer, Chunks & Vectors")
         for doc_id, doc_data in st.session_state.processed_papers.items():
             doc_chunks = st.session_state.paper_chunks.get(doc_id, [])
+            doc_embeddings = st.session_state.paper_embeddings.get(doc_id, [])
+            is_vectorized = len(doc_embeddings) > 0
+
             expander_title = (
                 f"📑 {doc_data['filename']}  —  "
                 f"{doc_data['total_pages']} Page(s) | "
                 f"{len(doc_chunks)} Chunk(s) | "
-                f"{doc_data['total_characters']:,} Chars"
+                f"{'✅ 384-d Vectors Ready' if is_vectorized else '⏳ Not Vectorized'}"
             )
             with st.expander(expander_title, expanded=False):
                 col_info1, col_info2, col_info3 = st.columns(3)
@@ -418,19 +471,36 @@ elif navigation_choice == "📤 Upload Research Papers":
                 with col_info2:
                     st.write(f"**Stored Name:** `{doc_data.get('stored_filename', doc_data['filename'])}`")
                 with col_info3:
-                    st.write(f"**Total Chunks:** `{len(doc_chunks)}`")
+                    st.write(f"**Vector Status:** `{'✅ ' + str(len(doc_embeddings)) + ' vectors' if is_vectorized else '⏳ Pending'}`")
 
                 st.caption(f"**Saved Filepath:** `{doc_data.get('saved_path', 'N/A')}`")
 
-                # Action to re-chunk document if hyperparameters changed
-                if st.button(f"🔄 Re-Chunk '{doc_data['filename']}' with current settings", key=f"rechunk_{doc_id}"):
-                    chunker = TextChunker(chunk_size=ui_chunk_size, chunk_overlap=ui_chunk_overlap)
-                    st.session_state.paper_chunks[doc_id] = chunker.chunk_document(doc_data)
-                    st.success(f"Generated {len(st.session_state.paper_chunks[doc_id])} chunks!")
-                    st.rerun()
+                # Action buttons for document
+                col_act1, col_act2 = st.columns(2)
+                with col_act1:
+                    if st.button(f"🔄 Re-Chunk '{doc_data['filename']}'", key=f"rechunk_{doc_id}"):
+                        chunker = TextChunker(chunk_size=ui_chunk_size, chunk_overlap=ui_chunk_overlap)
+                        st.session_state.paper_chunks[doc_id] = chunker.chunk_document(doc_data)
+                        # Reset embeddings since chunks changed
+                        st.session_state.paper_embeddings.pop(doc_id, None)
+                        st.success(f"Generated {len(st.session_state.paper_chunks[doc_id])} chunks!")
+                        st.rerun()
+                with col_act2:
+                    if not is_vectorized:
+                        if st.button(f"🧠 Vectorize '{doc_data['filename']}'", key=f"vectorize_{doc_id}", type="primary"):
+                            svc = EmbeddingService()
+                            enriched = svc.embed_chunks(doc_chunks)
+                            st.session_state.paper_embeddings[doc_id] = enriched
+                            st.session_state.paper_chunks[doc_id] = enriched
+                            st.success(f"Generated {len(enriched)} embeddings!")
+                            st.rerun()
 
-                # Tabbed inspection: Original Page Text vs Generated Chunks
-                tab_pages, tab_chunks = st.tabs(["📄 Extracted Page Text", f"🧩 Semantic Chunks ({len(doc_chunks)})"])
+                # Tabbed inspection: Original Page Text, Chunks, and Vector Embeddings
+                tab_pages, tab_chunks, tab_vectors = st.tabs([
+                    "📄 Extracted Page Text",
+                    f"🧩 Semantic Chunks ({len(doc_chunks)})",
+                    f"🧠 Vector Embeddings ({len(doc_embeddings)})"
+                ])
 
                 with tab_pages:
                     if doc_data.get("is_empty"):
@@ -466,7 +536,6 @@ elif navigation_choice == "📤 Upload Research Papers":
                     if not doc_chunks:
                         st.info("No chunks generated for this document yet.")
                     else:
-                        # Filter chunks by page
                         page_filter = st.selectbox(
                             "Filter chunks by page:",
                             options=["All Pages"] + [f"Page {p}" for p in range(1, doc_data["total_pages"] + 1)],
@@ -481,8 +550,7 @@ elif navigation_choice == "📤 Upload Research Papers":
 
                         st.caption(f"Showing {len(filtered_chunks)} of {len(doc_chunks)} chunk(s)")
 
-                        # Display chunks in clean card boxes
-                        for c in filtered_chunks[:30]:  # Cap display at 30 chunks per page view for UI responsiveness
+                        for c in filtered_chunks[:30]:
                             st.markdown(
                                 f"""
                                 <div class="chunk-box">
@@ -498,6 +566,62 @@ elif navigation_choice == "📤 Upload Research Papers":
                         if len(filtered_chunks) > 30:
                             st.info(f"Showing first 30 chunks. {len(filtered_chunks) - 30} more chunks exist.")
 
+                with tab_vectors:
+                    if not is_vectorized:
+                        st.info(
+                            "Vector embeddings have not been computed for this paper yet. "
+                            f"Click the **🧠 Vectorize '{doc_data['filename']}'** button above to generate 384-dimensional embeddings."
+                        )
+                    else:
+                        st.markdown(
+                            f"""
+                            <div style="display:flex; gap:10px; margin-bottom:15px;">
+                                <span class="tech-pill">Model: <b>{EMBEDDING_MODEL_NAME}</b></span>
+                                <span class="tech-pill">Dimensions: <b>384</b></span>
+                                <span class="tech-pill">Vectors: <b>{len(doc_embeddings)}</b></span>
+                                <span class="tech-pill">Normalization: <b>L2 Unit Vectors (Norm=1.0)</b></span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+                        chunk_choice = st.selectbox(
+                            "Select chunk to inspect numerical embedding representation:",
+                            options=range(len(doc_embeddings)),
+                            format_func=lambda i: f"Chunk #{doc_embeddings[i]['chunk_index']} (Page {doc_embeddings[i]['page_number']}) — ID: {doc_embeddings[i]['chunk_id']}",
+                            key=f"vector_inspector_{doc_id}",
+                        )
+
+                        sample_chunk = doc_embeddings[chunk_choice]
+                        vec = sample_chunk["embedding"]
+                        vec_arr = np.array(vec)
+
+                        st.markdown(f"**Chunk Text Preview:** *\"{sample_chunk['text'][:120]}...\"*")
+
+                        first_5 = [f"{v:+.4f}" for v in vec[:5]]
+                        last_5 = [f"{v:+.4f}" for v in vec[-5:]]
+                        norm_val = np.linalg.norm(vec_arr)
+
+                        st.markdown(
+                            f"""
+                            <div class="vector-box">
+                                <div><b>Vector Dimension:</b> 384 float32 values</div>
+                                <div><b>Vector L2 Norm:</b> {norm_val:.5f} (Unit Magnitude)</div>
+                                <div style="margin-top:8px;"><b>Sample Values (Head & Tail):</b></div>
+                                <div style="margin-top:4px;">
+                                    [{', '.join(first_5)}, ... , {', '.join(last_5)}]
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+                        st.caption(
+                            "💡 **Why 384 Dimensions?** The `all-MiniLM-L6-v2` transformer projects sentence semantics into a continuous "
+                            "384-dimensional vector space. Semantically related scientific passages produce high dot products (~1.0), "
+                            "which enables rapid top-K retrieval in ChromaDB without exact keyword matching."
+                        )
+
 elif navigation_choice == "💬 Ask AI (RAG Q&A)":
     st.header("💬 Ask AI: Grounded Research Paper Q&A")
     st.markdown(
@@ -505,8 +629,8 @@ elif navigation_choice == "💬 Ask AI (RAG Q&A)":
         "Answers include verifiable page citations."
     )
     st.chat_message("assistant").write(
-        "Hello! Once you index papers in Phase 2-5, I will retrieve relevant passages "
-        "from ChromaDB and answer your queries with exact page citations."
+        "Hello! Once you index papers into ChromaDB in Phase 5, I will retrieve relevant passages "
+        "and answer your queries with exact page citations."
     )
     user_query = st.chat_input("Ask a research question (e.g., 'What loss function was proposed in the paper?')")
     if user_query:
