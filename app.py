@@ -3,7 +3,7 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 4: Embedding Generation Using Sentence Transformers (all-MiniLM-L6-v2)
+Phase 5: ChromaDB Integration and Vector Database Storage
 """
 
 import streamlit as st
@@ -13,6 +13,7 @@ from pathlib import Path
 from config.settings import (
     UPLOAD_DIR,
     CHROMA_DIR,
+    CHROMA_COLLECTION_NAME,
     EMBEDDING_MODEL_NAME,
     LLM_PROVIDER,
     CHUNK_SIZE,
@@ -29,6 +30,7 @@ from src.pdf_processor import (
 from src.text_cleaner import clean_text
 from src.text_chunker import TextChunker
 from src.embeddings import EmbeddingService, EmbeddingError
+from src.vector_store import VectorStore, VectorStoreError
 from utils.helpers import format_file_size
 
 # -----------------------------------------------------------------------------
@@ -124,6 +126,16 @@ st.markdown(
         font-size: 0.85rem;
         color: #10b981;
     }
+    .db-status-bar {
+        background-color: #162032;
+        border: 1px solid #1e3a5f;
+        border-radius: 8px;
+        padding: 12px 18px;
+        margin-bottom: 15px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -141,6 +153,18 @@ if "paper_chunks" not in st.session_state:
 if "paper_embeddings" not in st.session_state:
     st.session_state.paper_embeddings = {}  # doc_id -> list of chunks with embeddings
 
+# Initialize vector store instance
+try:
+    vector_store = VectorStore()
+    db_connected = True
+    db_error_msg = ""
+    db_stats = vector_store.get_collection_stats()
+except Exception as exc:
+    vector_store = None
+    db_connected = False
+    db_error_msg = str(exc)
+    db_stats = {"total_chunks": 0, "total_documents": 0, "documents": []}
+
 # -----------------------------------------------------------------------------
 # 3. Sidebar Navigation & System Telemetry
 # -----------------------------------------------------------------------------
@@ -148,7 +172,7 @@ total_papers = len(st.session_state.processed_papers)
 total_pages = sum(p["total_pages"] for p in st.session_state.processed_papers.values())
 total_chars = sum(p["total_characters"] for p in st.session_state.processed_papers.values())
 total_chunks = sum(len(c) for c in st.session_state.paper_chunks.values())
-total_embeddings = sum(len(e) for e in st.session_state.paper_embeddings.values())
+db_total_chunks = db_stats["total_chunks"]
 
 with st.sidebar:
     st.image(
@@ -180,7 +204,7 @@ with st.sidebar:
             f"""
             <div class="metric-box">
                 <div class="metric-number">{total_papers}</div>
-                <div class="metric-label">Papers</div>
+                <div class="metric-label">Staged</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -211,8 +235,8 @@ with st.sidebar:
         st.markdown(
             f"""
             <div class="metric-box" style="margin-top:10px;">
-                <div class="metric-number">{total_embeddings}</div>
-                <div class="metric-label">Vectors</div>
+                <div class="metric-number">{db_total_chunks}</div>
+                <div class="metric-label">ChromaDB</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -220,16 +244,16 @@ with st.sidebar:
 
     st.markdown("---")
     st.subheader("⚙️ System Configuration")
+    st.write(f"**Vector Store:** `ChromaDB (Persistent)`")
+    st.write(f"**Collection:** `{CHROMA_COLLECTION_NAME}`")
     st.write(f"**Embedding Model:** `{EMBEDDING_MODEL_NAME}`")
-    st.write(f"**Vector Dimensions:** `384`")
+    st.write(f"**Dimensions:** `384`")
     st.write(f"**LLM Provider:** `{LLM_PROVIDER.upper()}`")
-    st.write(f"**Default Chunk Size:** `{CHUNK_SIZE}` chars")
-    st.write(f"**Default Overlap:** `{CHUNK_OVERLAP}` chars")
 
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 4 Active:</b> Local Sentence Transformers embeddings (384-d) operational."
+        "<b>Phase 5 Active:</b> ChromaDB persistent vector database online."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -295,7 +319,7 @@ if navigation_choice == "🏠 Home Dashboard":
             Extract --> Clean[3. Text Normalizer]
             Clean --> Chunk[4. Sliding Window Chunker with Page Metadata]
             Chunk --> Embed[5. Sentence-Transformers: all-MiniLM-L6-v2]
-            Embed --> VectorDB[(6. ChromaDB Persistent Vector Store)]
+            Embed --> VectorDB[(6. ChromaDB Persistent Store)]
             Query[User Question] --> QEmbed[Vectorize Query]
             QEmbed --> Search[Semantic Vector Search]
             VectorDB -.-> Search
@@ -313,21 +337,40 @@ if navigation_choice == "🏠 Home Dashboard":
         1. **Upload Papers:** Go to **Upload Research Papers** and upload scientific PDF files.
         2. **Extract & Clean:** PyMuPDF extracts page text with 1-based indexing, sanitizing line breaks and unprintable tokens.
         3. **Generate Chunks:** Text is split using an isolated page-level sliding window with metadata preservation.
-        4. **Vectorize:** Sentence Transformers (`all-MiniLM-L6-v2`) converts chunks into normalized 384-dimensional vectors.
+        4. **Vectorize & Index:** Sentence Transformers generates 384-d vectors, which are persisted to ChromaDB.
         5. **Query & Chat (Phase 6):** Ask domain-specific research questions with verifiable page citations.
         """
     )
 
 elif navigation_choice == "📤 Upload Research Papers":
-    st.header("📤 Research Paper Upload, Ingestion & Vectorization")
+    st.header("📤 Research Paper Ingestion, Vectorization & Vector Store")
     st.markdown(
-        "Upload one or more academic research papers in PDF format. "
-        "The system validates document headers, checks encryption and integrity, "
-        "stores files safely without overwrite collisions, extracts page text, "
-        "generates overlapping chunks, and creates dense vector embeddings."
+        "Upload academic research papers in PDF format. The system validates documents, "
+        "extracts page-wise text, creates overlapping chunks, computes dense vector embeddings, "
+        "and indexes them into a persistent ChromaDB vector store."
     )
 
-    # 1. PDF Upload widget supporting multi-file uploads
+    # Database Status Banner
+    if db_connected:
+        st.markdown(
+            f"""
+            <div class="db-status-bar">
+                <div>
+                    <span class="status-badge">🟢 Connected</span>
+                    <span style="margin-left: 10px; font-weight:600; color:#e2e8f0;">ChromaDB Persistent Store</span>
+                    <span style="margin-left: 15px; color:#94a3b8; font-size:0.85rem;">Collection: <code>{CHROMA_COLLECTION_NAME}</code></span>
+                </div>
+                <div style="color:#94a3b8; font-size:0.85rem;">
+                    Indexed Vectors: <b>{db_stats['total_chunks']}</b> | Documents: <b>{db_stats['total_documents']}</b>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.error(f"❌ Failed to connect to ChromaDB: {db_error_msg}")
+
+    # 1. PDF Upload widget
     uploaded_files = st.file_uploader(
         "Select PDF research papers",
         type=["pdf"],
@@ -357,14 +400,16 @@ elif navigation_choice == "📤 Upload Research Papers":
                 help="Overlapping characters between adjacent chunks to maintain context continuity.",
             )
 
-    col_btn1, col_btn2, col_btn3 = st.columns([2, 2, 2])
+    col_btn1, col_btn2, col_btn3, col_btn4 = st.columns([2, 2, 2, 2])
     with col_btn1:
-        process_clicked = st.button("⚡ Extract & Chunk Papers", type="primary", use_container_width=True)
+        process_clicked = st.button("⚡ Extract & Chunk", type="primary", use_container_width=True)
     with col_btn2:
-        embed_all_clicked = st.button("🧠 Vectorize All Chunks", use_container_width=True)
+        embed_all_clicked = st.button("🧠 Vectorize All", use_container_width=True)
     with col_btn3:
+        store_all_clicked = st.button("💾 Store in ChromaDB", use_container_width=True)
+    with col_btn4:
         if st.session_state.processed_papers:
-            if st.button("🗑️ Clear All Ingested Papers", use_container_width=True):
+            if st.button("🗑️ Clear Staged", use_container_width=True):
                 st.session_state.processed_papers = {}
                 st.session_state.paper_chunks = {}
                 st.session_state.paper_embeddings = {}
@@ -384,7 +429,6 @@ elif navigation_choice == "📤 Upload Research Papers":
                     file_name = uploaded_file.name
 
                     try:
-                        # Extract and persist safely
                         result = processor.process_and_save_upload(
                             filename=file_name,
                             file_bytes=file_bytes,
@@ -392,7 +436,6 @@ elif navigation_choice == "📤 Upload Research Papers":
                         doc_id = result["doc_id"]
                         st.session_state.processed_papers[doc_id] = result
 
-                        # Generate chunks immediately with configured hyperparameters
                         chunks = chunker.chunk_document(result)
                         st.session_state.paper_chunks[doc_id] = chunks
                         success_count += 1
@@ -413,56 +456,64 @@ elif navigation_choice == "📤 Upload Research Papers":
                         st.error(f"❌ Unexpected Error processing `{file_name}`: {err}")
 
             if success_count > 0:
-                st.success(f"✅ Successfully ingested {success_count} research paper(s) and generated chunks!")
+                st.success(f"✅ Ingested {success_count} paper(s) and generated chunks!")
                 st.rerun()
 
-    # 3. Execution when user triggers vectorization for all papers
+    # 3. Vectorize all staged chunks
     if embed_all_clicked:
         if not st.session_state.paper_chunks:
             st.warning("⚠️ No chunks available to vectorize. Please extract papers first.")
         else:
             embedding_service = EmbeddingService()
-            total_embedded_count = 0
+            total_embedded = 0
             with st.spinner(f"Vectorizing chunks using Sentence Transformers ({EMBEDDING_MODEL_NAME})..."):
                 for doc_id, chunks in st.session_state.paper_chunks.items():
                     if chunks:
                         enriched = embedding_service.embed_chunks(chunks)
                         st.session_state.paper_embeddings[doc_id] = enriched
                         st.session_state.paper_chunks[doc_id] = enriched
-                        total_embedded_count += len(enriched)
+                        total_embedded += len(enriched)
 
-            st.success(f"✅ Generated {total_embedded_count} dense 384-d embeddings across {len(st.session_state.paper_chunks)} paper(s)!")
+            st.success(f"✅ Generated {total_embedded} embeddings across {len(st.session_state.paper_chunks)} paper(s)!")
             st.rerun()
 
-    # 4. Display Repository of Ingested Research Papers
+    # 4. Store all vectorized chunks in ChromaDB
+    if store_all_clicked:
+        if not vector_store:
+            st.error("Vector store is not connected.")
+        elif not st.session_state.paper_embeddings:
+            st.warning("⚠️ No embeddings generated yet. Click **🧠 Vectorize All** first.")
+        else:
+            stored_count = 0
+            with st.spinner("Storing embeddings and metadata in persistent ChromaDB..."):
+                for doc_id, enriched_chunks in st.session_state.paper_embeddings.items():
+                    if enriched_chunks:
+                        count = vector_store.add_chunks(enriched_chunks)
+                        stored_count += count
+
+            st.success(f"✅ Successfully stored {stored_count} vector chunks in ChromaDB!")
+            st.rerun()
+
+    # 5. Display Repository of Ingested Papers
     st.markdown("---")
-    st.subheader(f"📚 Ingested Research Papers ({len(st.session_state.processed_papers)})")
+    st.subheader(f"📚 Staged Research Papers ({len(st.session_state.processed_papers)})")
 
     if not st.session_state.processed_papers:
-        st.info("No research papers uploaded yet. Select PDF files above and click **⚡ Extract & Chunk Papers**.")
+        st.info("No research papers uploaded in this session. Select PDF files above and click **⚡ Extract & Chunk**.")
     else:
-        # Display summary telemetry cards
-        col_m1, col_m2, col_m3, col_m4 = st.columns(4)
-        with col_m1:
-            st.metric("Total Documents", len(st.session_state.processed_papers))
-        with col_m2:
-            st.metric("Total Pages Extracted", total_pages)
-        with col_m3:
-            st.metric("Total Chunks Created", f"{total_chunks:,}")
-        with col_m4:
-            st.metric("Embeddings Generated", f"{total_embeddings:,}")
-
-        st.markdown("### 📄 Document Inspection, Page Viewer, Chunks & Vectors")
         for doc_id, doc_data in st.session_state.processed_papers.items():
             doc_chunks = st.session_state.paper_chunks.get(doc_id, [])
             doc_embeddings = st.session_state.paper_embeddings.get(doc_id, [])
             is_vectorized = len(doc_embeddings) > 0
 
+            # Check if this document exists in ChromaDB
+            is_in_chroma = doc_id in {d["document_id"] for d in db_stats["documents"]}
+
             expander_title = (
                 f"📑 {doc_data['filename']}  —  "
                 f"{doc_data['total_pages']} Page(s) | "
                 f"{len(doc_chunks)} Chunk(s) | "
-                f"{'✅ 384-d Vectors Ready' if is_vectorized else '⏳ Not Vectorized'}"
+                f"{'🟢 In ChromaDB' if is_in_chroma else ('🧠 Vectorized' if is_vectorized else '⏳ Not Vectorized')}"
             )
             with st.expander(expander_title, expanded=False):
                 col_info1, col_info2, col_info3 = st.columns(3)
@@ -471,21 +522,18 @@ elif navigation_choice == "📤 Upload Research Papers":
                 with col_info2:
                     st.write(f"**Stored Name:** `{doc_data.get('stored_filename', doc_data['filename'])}`")
                 with col_info3:
-                    st.write(f"**Vector Status:** `{'✅ ' + str(len(doc_embeddings)) + ' vectors' if is_vectorized else '⏳ Pending'}`")
+                    st.write(f"**Database Status:** `{'🟢 Stored in ChromaDB' if is_in_chroma else '⚪ Not in DB'}`")
 
-                st.caption(f"**Saved Filepath:** `{doc_data.get('saved_path', 'N/A')}`")
-
-                # Action buttons for document
-                col_act1, col_act2 = st.columns(2)
-                with col_act1:
+                # Action buttons
+                col_a1, col_a2, col_a3 = st.columns(3)
+                with col_a1:
                     if st.button(f"🔄 Re-Chunk '{doc_data['filename']}'", key=f"rechunk_{doc_id}"):
                         chunker = TextChunker(chunk_size=ui_chunk_size, chunk_overlap=ui_chunk_overlap)
                         st.session_state.paper_chunks[doc_id] = chunker.chunk_document(doc_data)
-                        # Reset embeddings since chunks changed
                         st.session_state.paper_embeddings.pop(doc_id, None)
                         st.success(f"Generated {len(st.session_state.paper_chunks[doc_id])} chunks!")
                         st.rerun()
-                with col_act2:
+                with col_a2:
                     if not is_vectorized:
                         if st.button(f"🧠 Vectorize '{doc_data['filename']}'", key=f"vectorize_{doc_id}", type="primary"):
                             svc = EmbeddingService()
@@ -494,8 +542,19 @@ elif navigation_choice == "📤 Upload Research Papers":
                             st.session_state.paper_chunks[doc_id] = enriched
                             st.success(f"Generated {len(enriched)} embeddings!")
                             st.rerun()
+                with col_a3:
+                    if is_vectorized and not is_in_chroma:
+                        if st.button(f"💾 Index in ChromaDB", key=f"store_{doc_id}", type="primary"):
+                            added = vector_store.add_chunks(doc_embeddings)
+                            st.success(f"Indexed {added} chunks into ChromaDB!")
+                            st.rerun()
+                    elif is_in_chroma:
+                        if st.button(f"❌ Delete from ChromaDB", key=f"del_db_{doc_id}"):
+                            del_count = vector_store.delete_document(doc_id)
+                            st.warning(f"Deleted {del_count} chunks from ChromaDB.")
+                            st.rerun()
 
-                # Tabbed inspection: Original Page Text, Chunks, and Vector Embeddings
+                # Tabbed inspection
                 tab_pages, tab_chunks, tab_vectors = st.tabs([
                     "📄 Extracted Page Text",
                     f"🧩 Semantic Chunks ({len(doc_chunks)})",
@@ -504,9 +563,7 @@ elif navigation_choice == "📤 Upload Research Papers":
 
                 with tab_pages:
                     if doc_data.get("is_empty"):
-                        st.warning(
-                            "⚠️ No selectable text extracted. This paper may contain scanned pages or image-only content."
-                        )
+                        st.warning("⚠️ No selectable text extracted (scanned or image-only document).")
                     else:
                         page_options = [p["page_number"] for p in doc_data["pages"]]
                         selected_page_num = st.selectbox(
@@ -515,19 +572,13 @@ elif navigation_choice == "📤 Upload Research Papers":
                             format_func=lambda n: f"Page {n} (of {doc_data['total_pages']})",
                             key=f"page_selector_{doc_id}",
                         )
-
                         page_data = next(
                             p for p in doc_data["pages"] if p["page_number"] == selected_page_num
-                        )
-
-                        st.markdown(
-                            f"**Page {page_data['page_number']} Raw Text** "
-                            f"*(Characters: {page_data['character_count']:,})*"
                         )
                         st.text_area(
                             label=f"Text content of Page {page_data['page_number']}",
                             value=page_data["text"] if page_data["text"].strip() else "[No text on this page]",
-                            height=200,
+                            height=180,
                             disabled=True,
                             key=f"text_area_{doc_id}_{selected_page_num}",
                         )
@@ -541,7 +592,6 @@ elif navigation_choice == "📤 Upload Research Papers":
                             options=["All Pages"] + [f"Page {p}" for p in range(1, doc_data["total_pages"] + 1)],
                             key=f"chunk_page_filter_{doc_id}",
                         )
-
                         if page_filter == "All Pages":
                             filtered_chunks = doc_chunks
                         else:
@@ -549,78 +599,96 @@ elif navigation_choice == "📤 Upload Research Papers":
                             filtered_chunks = [c for c in doc_chunks if c["page_number"] == page_filter_num]
 
                         st.caption(f"Showing {len(filtered_chunks)} of {len(doc_chunks)} chunk(s)")
-
-                        for c in filtered_chunks[:30]:
+                        for c in filtered_chunks[:20]:
                             st.markdown(
                                 f"""
                                 <div class="chunk-box">
                                     <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
                                         <span class="tech-pill"><b>{c['chunk_id']}</b></span>
-                                        <span class="tech-pill">Page {c['page_number']} | Chunk #{c['chunk_index']} | {c['character_count']} chars</span>
+                                        <span class="tech-pill">Page {c['page_number']} | #{c['chunk_index']} | {c['character_count']} chars</span>
                                     </div>
                                     <div style="font-size:0.9rem; color:#e2e8f0; white-space:pre-wrap;">{c['text']}</div>
                                 </div>
                                 """,
                                 unsafe_allow_html=True,
                             )
-                        if len(filtered_chunks) > 30:
-                            st.info(f"Showing first 30 chunks. {len(filtered_chunks) - 30} more chunks exist.")
 
                 with tab_vectors:
                     if not is_vectorized:
-                        st.info(
-                            "Vector embeddings have not been computed for this paper yet. "
-                            f"Click the **🧠 Vectorize '{doc_data['filename']}'** button above to generate 384-dimensional embeddings."
-                        )
+                        st.info("Vector embeddings have not been computed for this paper yet.")
                     else:
-                        st.markdown(
-                            f"""
-                            <div style="display:flex; gap:10px; margin-bottom:15px;">
-                                <span class="tech-pill">Model: <b>{EMBEDDING_MODEL_NAME}</b></span>
-                                <span class="tech-pill">Dimensions: <b>384</b></span>
-                                <span class="tech-pill">Vectors: <b>{len(doc_embeddings)}</b></span>
-                                <span class="tech-pill">Normalization: <b>L2 Unit Vectors (Norm=1.0)</b></span>
-                            </div>
-                            """,
-                            unsafe_allow_html=True,
-                        )
-
                         chunk_choice = st.selectbox(
-                            "Select chunk to inspect numerical embedding representation:",
+                            "Select chunk to inspect vector:",
                             options=range(len(doc_embeddings)),
-                            format_func=lambda i: f"Chunk #{doc_embeddings[i]['chunk_index']} (Page {doc_embeddings[i]['page_number']}) — ID: {doc_embeddings[i]['chunk_id']}",
+                            format_func=lambda i: f"Chunk #{doc_embeddings[i]['chunk_index']} (Page {doc_embeddings[i]['page_number']})",
                             key=f"vector_inspector_{doc_id}",
                         )
-
                         sample_chunk = doc_embeddings[chunk_choice]
                         vec = sample_chunk["embedding"]
-                        vec_arr = np.array(vec)
-
-                        st.markdown(f"**Chunk Text Preview:** *\"{sample_chunk['text'][:120]}...\"*")
-
                         first_5 = [f"{v:+.4f}" for v in vec[:5]]
                         last_5 = [f"{v:+.4f}" for v in vec[-5:]]
-                        norm_val = np.linalg.norm(vec_arr)
+                        norm_val = np.linalg.norm(vec)
 
                         st.markdown(
                             f"""
                             <div class="vector-box">
-                                <div><b>Vector Dimension:</b> 384 float32 values</div>
-                                <div><b>Vector L2 Norm:</b> {norm_val:.5f} (Unit Magnitude)</div>
-                                <div style="margin-top:8px;"><b>Sample Values (Head & Tail):</b></div>
-                                <div style="margin-top:4px;">
-                                    [{', '.join(first_5)}, ... , {', '.join(last_5)}]
-                                </div>
+                                <div><b>Dimension:</b> 384 float32 | <b>Norm:</b> {norm_val:.5f}</div>
+                                <div style="margin-top:6px;">[{', '.join(first_5)}, ... , {', '.join(last_5)}]</div>
                             </div>
                             """,
                             unsafe_allow_html=True,
                         )
 
-                        st.caption(
-                            "💡 **Why 384 Dimensions?** The `all-MiniLM-L6-v2` transformer projects sentence semantics into a continuous "
-                            "384-dimensional vector space. Semantically related scientific passages produce high dot products (~1.0), "
-                            "which enables rapid top-K retrieval in ChromaDB without exact keyword matching."
-                        )
+    # 6. ChromaDB Persistent Collection Management Section
+    st.markdown("---")
+    st.subheader("🗄️ ChromaDB Persistent Vector Database Explorer")
+
+    col_stat1, col_stat2, col_stat3 = st.columns(3)
+    with col_stat1:
+        st.metric("Total Indexed Chunks", db_stats["total_chunks"])
+    with col_stat2:
+        st.metric("Indexed Research Papers", db_stats["total_documents"])
+    with col_stat3:
+        st.metric("Collection Storage Space", "Cosine Distance HNSW")
+
+    if db_stats["total_documents"] == 0:
+        st.info("ChromaDB is currently empty. Ingest research papers above and click **💾 Store in ChromaDB**.")
+    else:
+        st.markdown("### 📑 Indexed Papers in Vector Store")
+        for doc_entry in db_stats["documents"]:
+            col_d1, col_d2, col_d3 = st.columns([3, 1, 1])
+            with col_d1:
+                st.write(f"📄 **{doc_entry['paper_title']}** (`{doc_entry['document_id']}`)")
+            with col_d2:
+                st.write(f"**{doc_entry['chunk_count']}** chunks")
+            with col_d3:
+                if st.button("🗑️ Remove", key=f"db_del_btn_{doc_entry['document_id']}"):
+                    del_num = vector_store.delete_document(doc_entry["document_id"])
+                    st.success(f"Removed {del_num} chunks of '{doc_entry['paper_title']}' from database.")
+                    st.rerun()
+
+        # Sample Records Preview
+        with st.expander("🔍 Inspect Sample ChromaDB Stored Records", expanded=False):
+            samples = vector_store.get_sample_records(limit=8)
+            for rec in samples:
+                meta = rec["metadata"]
+                st.markdown(
+                    f"""
+                    <div class="chunk-box">
+                        <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+                            <span class="tech-pill"><b>{rec['chunk_id']}</b></span>
+                            <span class="tech-pill">{meta.get('paper_title')} | Page {meta.get('page_number')} | #{meta.get('chunk_index')}</span>
+                        </div>
+                        <div style="font-size:0.85rem; color:#cbd5e1;">{rec['text'][:240]}...</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+        if st.button("⚠️ Clear Entire Vector Collection"):
+            vector_store.clear_collection()
+            st.warning("All records cleared from ChromaDB.")
+            st.rerun()
 
 elif navigation_choice == "💬 Ask AI (RAG Q&A)":
     st.header("💬 Ask AI: Grounded Research Paper Q&A")
@@ -629,8 +697,8 @@ elif navigation_choice == "💬 Ask AI (RAG Q&A)":
         "Answers include verifiable page citations."
     )
     st.chat_message("assistant").write(
-        "Hello! Once you index papers into ChromaDB in Phase 5, I will retrieve relevant passages "
-        "and answer your queries with exact page citations."
+        "Hello! Chunks and embeddings are now active in ChromaDB. In **Phase 6**, "
+        "I will connect retrieval to the LLM to provide grounded answers with citations!"
     )
     user_query = st.chat_input("Ask a research question (e.g., 'What loss function was proposed in the paper?')")
     if user_query:
