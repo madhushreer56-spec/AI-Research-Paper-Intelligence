@@ -3,7 +3,7 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 9: Multi-Paper Comparative Matrix
+Phase 10: Cross-Paper Research Insights & Trends Engine
 """
 
 import streamlit as st
@@ -48,6 +48,11 @@ from src.comparator import (
     COMPARATIVE_DIMENSIONS,
     ComparisonError,
     InsufficientPapersError,
+)
+from src.insights import (
+    ResearchInsightsEngine,
+    InsightsError,
+    InsufficientPapersError as InsightsInsufficientPapersError,
 )
 from utils.citations import extract_citations, format_citations_markdown
 from utils.helpers import format_file_size
@@ -221,6 +226,9 @@ if "last_paper_summary" not in st.session_state:
 if "last_comparison_result" not in st.session_state:
     st.session_state.last_comparison_result = None
 
+if "last_insights_result" not in st.session_state:
+    st.session_state.last_insights_result = None
+
 # Initialize vector store instance
 try:
     vector_store = VectorStore()
@@ -338,7 +346,7 @@ with st.sidebar:
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 9 Active:</b> Multi-paper comparative matrix and gap analysis online."
+        "<b>Phase 10 Active:</b> Cross-paper research insights, trends & gap analysis online."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1591,8 +1599,303 @@ elif navigation_choice == "⚖️ Compare Papers":
             )
 
 elif navigation_choice == "💡 Research Insights":
-    st.header("💡 Cross-Paper Research Insights & Trends")
+    st.header("💡 Cross-Paper Research Insights & Trends Engine")
     st.markdown(
-        "Identify recurring themes, shared methodologies, benchmark datasets, and explicitly cited open challenges."
+        "Synthesize multiple research papers to discover recurring architectural trends, shared methodologies, "
+        "common benchmarks, repeated limitations, chronological research evolution, and high-impact future opportunities."
     )
-    st.info("ℹ️ Research insights extraction engine will be activated in **Phase 10**.")
+
+    # Telemetry and LLM status banner
+    col_p1, col_p2, col_p3 = st.columns([2, 1, 1])
+    with col_p1:
+        st.caption(
+            f"🧠 **Active LLM Provider:** `{llm_info['provider'].upper()}` | "
+            f"**Model:** `{llm_info['model']}` | **Temperature:** `{llm_info['temperature']:.1f}`"
+        )
+    with col_p2:
+        if llm_info["configured"]:
+            st.markdown('<span class="status-badge">🟢 API Key Connected</span>', unsafe_allow_html=True)
+        else:
+            st.markdown(
+                '<span class="status-badge" style="background-color:#451a03; color:#fbbf24; border-color:#d97706;">⚠️ API Key Missing</span>',
+                unsafe_allow_html=True,
+            )
+    with col_p3:
+        if st.button("🔄 Refresh System", key="insights_refresh_btn"):
+            st.rerun()
+
+    if not llm_info["configured"]:
+        st.warning(
+            f"⚠️ **{llm_info['provider'].upper()} API Key is not set in `.env`!**\n\n"
+            f"To enable research insights synthesis, set `{llm_info['provider'].upper()}_API_KEY` in your `.env` file."
+        )
+
+    if not db_connected or db_stats["total_documents"] < 2:
+        st.warning(
+            f"⚠️ **At least 2 research papers must be indexed in ChromaDB to extract cross-paper insights and trends.**\n\n"
+            f"Currently indexed papers: **{db_stats['total_documents']}**.\n\n"
+            f"Please navigate to **📤 Upload Research Papers** to upload and vectorize additional literature."
+        )
+    else:
+        # Multi-paper selection widget
+        paper_options = [
+            f"{d['paper_title']} ({d['document_id']})" for d in db_stats["documents"]
+        ]
+
+        selected_insight_papers = st.multiselect(
+            "Select 2 or more research papers to analyze:",
+            options=paper_options,
+            default=paper_options[: min(4, len(paper_options))],
+            help="Choose between 2 and 6 indexed papers for cross-paper meta-analysis.",
+        )
+
+        selected_insight_doc_ids = [opt.split("(")[-1].rstrip(")") for opt in selected_insight_papers]
+
+        # Optional publication year overrides
+        with st.expander("📅 Configure Publication Years (Optional - for Chronological Evolution)", expanded=False):
+            st.caption(
+                "Provide known publication years to enable chronological evolution analysis. "
+                "If left empty, years will be auto-detected or temporal progression will be excluded to maintain factual integrity."
+            )
+            year_inputs: Dict[str, Optional[int]] = {}
+            col_y_list = st.columns(min(3, max(1, len(selected_insight_doc_ids))))
+            for idx, doc_id in enumerate(selected_insight_doc_ids):
+                paper_title = next(
+                    (d["paper_title"] for d in db_stats["documents"] if d["document_id"] == doc_id),
+                    doc_id,
+                )
+                with col_y_list[idx % len(col_y_list)]:
+                    y_val = st.text_input(
+                        f"Year for '{paper_title[:20]}...':",
+                        value="",
+                        placeholder="e.g. 2017",
+                        key=f"year_input_{doc_id}",
+                    )
+                    year_inputs[doc_id] = int(y_val) if y_val.strip().isdigit() else None
+
+        # Trigger button
+        gen_insights_btn = st.button("💡 Discover Cross-Paper Insights & Trends", type="primary", use_container_width=True)
+
+        if gen_insights_btn:
+            if not llm_info["configured"]:
+                st.error(
+                    f"❌ Cannot extract insights: {llm_info['provider'].upper()} API key is not configured in `.env`."
+                )
+            elif len(selected_insight_doc_ids) < 2:
+                st.warning("⚠️ Please select at least 2 distinct research papers to analyze.")
+            else:
+                try:
+                    with st.spinner(
+                        f"Synthesizing cross-paper intelligence & trends using {llm_info['provider'].upper()} ({llm_info['model']})..."
+                    ):
+                        retriever = Retriever(vector_store=vector_store, embedding_service=EmbeddingService())
+                        engine = ResearchInsightsEngine(retriever=retriever, llm_service=llm_service)
+                        insights_res = engine.generate_insights(
+                            document_ids=selected_insight_doc_ids,
+                            publication_years=year_inputs if any(v is not None for v in year_inputs.values()) else None,
+                        )
+                        st.session_state.last_insights_result = insights_res
+                except APIKeyMissingError as exc:
+                    st.error(f"❌ API Key Error: {exc}")
+                except (InsightsError, RetrievalError, LLMError) as exc:
+                    st.error(f"❌ Insights Error: {exc}")
+                except Exception as exc:
+                    st.error(f"❌ Unexpected Error: {exc}")
+
+        # Display Insights Results
+        if st.session_state.last_insights_result:
+            ins_res = st.session_state.last_insights_result
+
+            paper_titles_list = list(ins_res["paper_titles"].values())
+            st.markdown("---")
+            st.markdown(f"## 💡 Cross-Paper Meta-Analysis: {len(paper_titles_list)} Papers")
+            st.caption(f"Synthesized papers: {', '.join(f'`{t}`' for t in paper_titles_list)} | Provider: `{ins_res['provider']} ({ins_res['model']})`")
+
+            # Scope Disclaimer Callout
+            st.info(
+                f"ℹ️ **Corpus Scope Disclaimer:** These insights and trends are derived exclusively from the selected subset "
+                f"of {len(paper_titles_list)} paper(s) and reflect patterns within this specific collection rather than "
+                "an exhaustive survey of the global discipline."
+            )
+
+            # 1. Cross-Paper Trends
+            st.markdown("### 📈 1. Cross-Paper Research Trends")
+            trend_tabs = st.tabs([
+                "📐 Algorithms & Models",
+                "🛠️ Methodologies",
+                "📊 Datasets & Corpora",
+                "🧪 Evaluation Metrics",
+                "🚀 Emerging Approaches",
+            ])
+
+            trends_data = ins_res.get("trends", {})
+            with trend_tabs[0]:
+                st.markdown(
+                    f"""
+                    <div class="chunk-box" style="border-left: 4px solid #60a5fa;">
+                        <div style="font-size:0.95rem; line-height:1.7; color:#f8fafc; white-space:pre-wrap;">{trends_data.get('algorithms_and_models', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with trend_tabs[1]:
+                st.markdown(
+                    f"""
+                    <div class="chunk-box" style="border-left: 4px solid #38bdf8;">
+                        <div style="font-size:0.95rem; line-height:1.7; color:#f8fafc; white-space:pre-wrap;">{trends_data.get('methodologies', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with trend_tabs[2]:
+                st.markdown(
+                    f"""
+                    <div class="chunk-box" style="border-left: 4px solid #34d399;">
+                        <div style="font-size:0.95rem; line-height:1.7; color:#f8fafc; white-space:pre-wrap;">{trends_data.get('datasets', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with trend_tabs[3]:
+                st.markdown(
+                    f"""
+                    <div class="chunk-box" style="border-left: 4px solid #a78bfa;">
+                        <div style="font-size:0.95rem; line-height:1.7; color:#f8fafc; white-space:pre-wrap;">{trends_data.get('evaluation_metrics', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with trend_tabs[4]:
+                st.markdown(
+                    f"""
+                    <div class="chunk-box" style="border-left: 4px solid #fbbf24;">
+                        <div style="font-size:0.95rem; line-height:1.7; color:#f8fafc; white-space:pre-wrap;">{trends_data.get('emerging_approaches', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            # 2. Recurring Research Problems
+            st.markdown("### 🎯 2. Recurring Research Problems & Comparative Approaches")
+            st.markdown(
+                f"""
+                <div class="result-card" style="border-left: 4px solid #3b82f6;">
+                    <div style="font-size:0.98rem; line-height:1.7; color:#f1f5f9; white-space:pre-wrap;">{ins_res.get('recurring_problems', '')}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # 3. Common Limitations
+            st.markdown("### ⚠️ 3. Common Limitations Repeatedly Acknowledged")
+            st.markdown(
+                f"""
+                <div class="result-card" style="border-left: 4px solid #ef4444;">
+                    <div style="font-size:0.98rem; line-height:1.7; color:#f1f5f9; white-space:pre-wrap;">{ins_res.get('common_limitations', '')}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # 4. Research Evolution
+            st.markdown("### ⏳ 4. Chronological Research Evolution")
+            evolution_obj = ins_res.get("research_evolution", {})
+            if evolution_obj.get("available"):
+                st.markdown(
+                    f"""
+                    <div class="result-card" style="border-left: 4px solid #8b5cf6;">
+                        <div style="font-size:0.98rem; line-height:1.7; color:#f1f5f9; white-space:pre-wrap;">{evolution_obj.get('content', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    f"""
+                    <div style="background-color:#1e293b; border-left:4px solid #f59e0b; padding:12px; border-radius:6px; color:#fbbf24; font-size:0.9rem;">
+                        ⚠️ <b>Factual Fidelity Notice:</b> {evolution_obj.get('content', '')}
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            # 5. Future Research Opportunities (Author-Stated vs AI-Inferred)
+            st.markdown("### 🔮 5. Future Research Opportunities")
+            col_f1, col_f2 = st.columns(2)
+
+            future_data = ins_res.get("future_opportunities", {})
+            with col_f1:
+                st.markdown("#### 📌 Author-Stated Future Directions")
+                st.caption("Explicitly planned extensions cited from original text:")
+                st.markdown(
+                    f"""
+                    <div class="chunk-box" style="border-left: 4px solid #10b981; min-height:160px;">
+                        <div style="font-size:0.92rem; line-height:1.65; color:#f1f5f9; white-space:pre-wrap;">{future_data.get('author_stated_directions', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            with col_f2:
+                st.markdown("#### 💡 AI-Inferred Research Opportunities")
+                st.caption("Synthesized from recurring limitations, gaps, and trade-offs:")
+                st.markdown(
+                    f"""
+                    <div class="chunk-box" style="border-left: 4px solid #f59e0b; min-height:160px;">
+                        <div style="font-size:0.92rem; line-height:1.65; color:#f1f5f9; white-space:pre-wrap;">{future_data.get('ai_inferred_opportunities', '')}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            # 6. Verified Source Citations
+            st.markdown("---")
+            st.markdown("### 📌 6. Verified Source Citations Across Analyzed Papers")
+            citations = ins_res.get("citations", [])
+            if not citations:
+                st.info("No supporting citations found across the analyzed documents.")
+            else:
+                col_c1, col_c2 = st.columns([3, 2])
+                with col_c1:
+                    for idx, cite in enumerate(citations, start=1):
+                        rel_pct = cite["similarity_score"] * 100
+                        st.markdown(
+                            f"""
+                            <div class="citation-card">
+                                <div>
+                                    <span style="font-weight:700; color:#60a5fa;">[{idx}] {cite['paper_title']}</span>
+                                    <span style="color:#94a3b8; margin-left:8px;">Page {cite['page_number']}</span>
+                                </div>
+                                <span class="score-badge">{rel_pct:.1f}% Relevance</span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                with col_c2:
+                    st.markdown("**Citation Markdown (Copyable):**")
+                    st.code(ins_res.get("citations_markdown", ""), language="markdown")
+
+            # 7. Download / Export Full Markdown Report
+            st.markdown("---")
+            st.download_button(
+                label="📥 Download Complete Research Insights Report (.md)",
+                data=ins_res.get("markdown_report", ""),
+                file_name=f"research_insights_{'_vs_'.join(selected_insight_doc_ids)}.md",
+                mime="text/markdown",
+                use_container_width=True,
+            )
+
+        # Educational Architecture Explainer
+        st.markdown("---")
+        with st.expander("ℹ️ How the Cross-Paper Research Insights Engine Works (Phase 10 Architecture)", expanded=False):
+            st.markdown(
+                """
+                ### 🔬 Cross-Paper Research Insights Architecture
+                1. **Multi-Topic Evidence Gathering:** The engine issues targeted dense queries across 7 thematic dimensions (Algorithms, Frameworks, Corpora, Metrics, Problems, Limitations, Future Directions) partitioned across all selected papers.
+                2. **Ontology Alignment & Aggregation:** Extracted findings are clustered to reveal true cross-paper commonalities without assuming global representativeness.
+                3. **Rigorous Future Direction Segregation:** To prevent hallucination and maintain academic credibility:
+                   - **Author-Stated Extensions** are grounded strictly in paper text with exact page citations.
+                   - **AI-Inferred Opportunities** are analytical syntheses bridging the gap between acknowledged limitations and unexplored intersections.
+                4. **Chronological Safeguards:** Temporal research evolution is evaluated ONLY when credible publication-year metadata is present; when absent, speculative progression is rejected.
+                """
+            )
