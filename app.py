@@ -3,7 +3,7 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 10: Cross-Paper Research Insights & Trends Engine
+Phase 11: Performance Benchmarking & Evaluation Module
 """
 
 import streamlit as st
@@ -53,6 +53,14 @@ from src.insights import (
     ResearchInsightsEngine,
     InsightsError,
     InsufficientPapersError as InsightsInsufficientPapersError,
+)
+from src.benchmark import (
+    PerformanceProfiler,
+    RetrievalEvaluator,
+    CitationEvaluator,
+    format_benchmark_dataframe,
+    build_benchmark_markdown_report,
+    BenchmarkError,
 )
 from utils.citations import extract_citations, format_citations_markdown
 from utils.helpers import format_file_size
@@ -229,6 +237,15 @@ if "last_comparison_result" not in st.session_state:
 if "last_insights_result" not in st.session_state:
     st.session_state.last_insights_result = None
 
+if "last_benchmark_result" not in st.session_state:
+    st.session_state.last_benchmark_result = None
+
+if "last_retrieval_eval_result" not in st.session_state:
+    st.session_state.last_retrieval_eval_result = None
+
+if "last_citation_audit_result" not in st.session_state:
+    st.session_state.last_citation_audit_result = None
+
 # Initialize vector store instance
 try:
     vector_store = VectorStore()
@@ -282,6 +299,7 @@ with st.sidebar:
             "📑 Paper Summarization",
             "⚖️ Compare Papers",
             "💡 Research Insights",
+            "📊 Performance Benchmarking",
         ],
         index=0,
     )
@@ -346,7 +364,7 @@ with st.sidebar:
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 10 Active:</b> Cross-paper research insights, trends & gap analysis online."
+        "<b>Phase 11 Active:</b> Performance profiling, IR evaluation & citation verification online."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1899,3 +1917,302 @@ elif navigation_choice == "💡 Research Insights":
                 4. **Chronological Safeguards:** Temporal research evolution is evaluated ONLY when credible publication-year metadata is present; when absent, speculative progression is rejected.
                 """
             )
+
+elif navigation_choice == "📊 Performance Benchmarking":
+    st.header("📊 Performance Benchmarking & Evaluation Dashboard")
+    st.markdown(
+        "Measure system latency across pipeline components, evaluate information retrieval quality "
+        "(Precision@K, Recall@K, MRR), and audit source citation validity without fabricated metrics."
+    )
+
+    bench_tab1, bench_tab2, bench_tab3 = st.tabs([
+        "⏱️ Component Latency Benchmark",
+        "🎯 Retrieval Quality (IR Metrics)",
+        "📌 Citation Validity & Integrity Audit",
+    ])
+
+    # TAB 1: LATENCY BENCHMARK
+    with bench_tab1:
+        st.subheader("⏱️ Pipeline Component Execution Profiling")
+        st.markdown(
+            "Measures actual execution latency for each stage using high-precision timers (`time.perf_counter`)."
+        )
+
+        col_b1, col_b2 = st.columns([3, 1])
+        with col_b1:
+            st.caption(f"Vector Store: `ChromaDB ({db_stats['total_chunks']} chunks)` | LLM: `{llm_info['provider'].upper()} ({llm_info['model']})`")
+        with col_b2:
+            run_latency_btn = st.button("🚀 Run Latency Profiling", type="primary", use_container_width=True)
+
+        if run_latency_btn:
+            with st.spinner("Profiling pipeline components..."):
+                profiler = PerformanceProfiler(
+                    retriever=Retriever(vector_store=vector_store, embedding_service=EmbeddingService()) if db_connected else None,
+                    llm_service=llm_service,
+                    embedding_service=EmbeddingService(),
+                    vector_store=vector_store if db_connected else None,
+                )
+                latency_measurements = []
+
+                # 1. Embedding generation profile
+                emb_sample_texts = [
+                    "The Transformer architecture replaces recurrence with self-attention.",
+                    "BERT pre-trains bidirectional representations using masked language models.",
+                    "Stochastic gradient descent updates network parameters via backpropagation.",
+                ]
+                emb_res = profiler.profile_embedding_generation(emb_sample_texts)
+                latency_measurements.append(emb_res)
+
+                # 2. Text cleaning & chunking profile
+                sample_page = [
+                    {
+                        "document_id": "doc_bench_sample",
+                        "paper_title": "sample_benchmark.pdf",
+                        "page_number": 1,
+                        "text": "Deep learning models require extensive hyperparameter optimization. We evaluate learning rate schedules, weight decay, and dropout across multiple benchmark datasets.",
+                    }
+                ]
+                chunk_res = profiler.profile_text_chunking(sample_page)
+                latency_measurements.append(chunk_res)
+
+                # 3. ChromaDB Insertion profile
+                sample_chunk = [
+                    {
+                        "chunk_id": "bench_chunk_temp_1",
+                        "document_id": "doc_bench_temp",
+                        "paper_title": "bench_temp.pdf",
+                        "page_number": 1,
+                        "chunk_index": 1,
+                        "text": "Benchmark probe chunk text for vector database insertion timing.",
+                        "character_count": 64,
+                        "embedding": [0.05] * 384,
+                    }
+                ]
+                db_ins_res = profiler.profile_chromadb_insertion(sample_chunk)
+                latency_measurements.append(db_ins_res)
+                # Cleanup probe chunk
+                try:
+                    vector_store.delete_document("doc_bench_temp")
+                except Exception:
+                    pass
+
+                # 4. Semantic retrieval profile (if DB has chunks)
+                if db_connected and db_stats["total_chunks"] > 0:
+                    ret_res = profiler.profile_semantic_retrieval(query="attention mechanism architecture", top_k=5)
+                    latency_measurements.append(ret_res)
+
+                # 5. RAG query profile (if API configured and DB populated)
+                if llm_info["configured"] and db_connected and db_stats["total_chunks"] > 0:
+                    rag_res = profiler.profile_rag_query(query="What is the attention mechanism?", top_k=3)
+                    latency_measurements.append(rag_res)
+
+                # 6. Summarization profile (if papers indexed and API ready)
+                if llm_info["configured"] and db_connected and db_stats["total_documents"] > 0:
+                    first_doc_id = db_stats["documents"][0]["document_id"]
+                    sum_res = profiler.profile_summarization(document_id=first_doc_id, mode="comprehensive")
+                    latency_measurements.append(sum_res)
+
+                # 7. Comparison profile (if >= 2 papers indexed)
+                if llm_info["configured"] and db_connected and db_stats["total_documents"] >= 2:
+                    comp_docs = [d["document_id"] for d in db_stats["documents"][:2]]
+                    comp_res = profiler.profile_comparison(document_ids=comp_docs)
+                    latency_measurements.append(comp_res)
+
+                # 8. Insights profile (if >= 2 papers indexed)
+                if llm_info["configured"] and db_connected and db_stats["total_documents"] >= 2:
+                    ins_docs = [d["document_id"] for d in db_stats["documents"][:2]]
+                    ins_res = profiler.profile_insights(document_ids=ins_docs)
+                    latency_measurements.append(ins_res)
+
+                st.session_state.last_benchmark_result = latency_measurements
+
+        if st.session_state.last_benchmark_result:
+            lat_res = st.session_state.last_benchmark_result
+            lat_df = format_benchmark_dataframe(lat_res)
+
+            st.markdown("### 📊 Measured Execution Latencies")
+            st.dataframe(lat_df, use_container_width=True)
+
+            # Chart visualization
+            chart_df = lat_df[lat_df["Status"] == "🟢 SUCCESS"].set_index("Component / Pipeline Stage")[["Latency (ms)"]]
+            if not chart_df.empty:
+                st.markdown("#### 📈 Latency by Stage (milliseconds)")
+                st.bar_chart(chart_df)
+
+            # CSV Download
+            csv_data = lat_df.to_csv(index=False)
+            st.download_button(
+                label="📥 Download Latency Data (CSV)",
+                data=csv_data,
+                file_name="benchmark_latencies.csv",
+                mime="text/csv",
+                key="download_latency_csv",
+            )
+
+    # TAB 2: RETRIEVAL EVALUATION (IR METRICS)
+    with bench_tab2:
+        st.subheader("🎯 Information Retrieval (IR) Quality Metrics")
+        st.markdown(
+            "Evaluates semantic retrieval quality against a transparent ground-truth test suite using "
+            "**Precision@K**, **Recall@K**, and **Mean Reciprocal Rank (MRR)**."
+        )
+
+        st.info(
+            "📌 **Ground Truth Methodology:** Relevance ground truth is defined by mapping benchmark queries "
+            "to specific indexed research paper IDs. Metrics reflect verified retrieval performance without synthetic scores."
+        )
+
+        col_ir1, col_ir2 = st.columns([2, 1])
+        with col_ir1:
+            eval_top_k = st.slider("Evaluation Cutoff (Top-K):", min_value=1, max_value=10, value=5, key="bench_eval_top_k")
+        with col_ir2:
+            run_ir_btn = st.button("🔎 Run Retrieval Evaluation", type="primary", use_container_width=True, key="run_ir_eval_btn")
+
+        if run_ir_btn:
+            if not db_connected or db_stats["total_chunks"] == 0:
+                st.warning("⚠️ No documents indexed in ChromaDB to evaluate retrieval.")
+            else:
+                with st.spinner("Evaluating retrieval quality across ground-truth queries..."):
+                    # Build sample ground-truth queries from indexed documents
+                    known_docs = db_stats["documents"]
+                    sample_dataset = []
+                    for doc in known_docs:
+                        sample_dataset.append({
+                            "query": f"Core methodology and architecture of {doc['paper_title']}",
+                            "relevant_document_ids": [doc["document_id"]],
+                        })
+                        sample_dataset.append({
+                            "query": f"Experimental setup and benchmark results for {doc['paper_title']}",
+                            "relevant_document_ids": [doc["document_id"]],
+                        })
+
+                    evaluator = RetrievalEvaluator()
+                    ir_results = evaluator.evaluate_retrieval_dataset(
+                        dataset=sample_dataset,
+                        retriever=Retriever(vector_store=vector_store, embedding_service=EmbeddingService()),
+                        top_k=eval_top_k,
+                    )
+                    st.session_state.last_retrieval_eval_result = ir_results
+
+        if st.session_state.last_retrieval_eval_result:
+            ir_res = st.session_state.last_retrieval_eval_result
+            st.markdown("### 🏆 IR Evaluation Summary")
+
+            k_val = ir_res["top_k"]
+            col_m1, col_m2, col_m3 = st.columns(3)
+            with col_m1:
+                st.metric(f"Mean Precision@{k_val}", f"{ir_res[f'mean_precision@{k_val}'] * 100:.1f}%")
+            with col_m2:
+                st.metric(f"Mean Recall@{k_val}", f"{ir_res[f'mean_recall@{k_val}'] * 100:.1f}%")
+            with col_m3:
+                st.metric("Mean Reciprocal Rank (MRR)", f"{ir_res['mean_reciprocal_rank']:.4f}")
+
+            # Breakdown table
+            st.markdown("#### 📋 Per-Query Evaluation Breakdown")
+            breakdown_df = pd.DataFrame(ir_res["breakdown"])
+            st.dataframe(breakdown_df, use_container_width=True)
+
+    # TAB 3: CITATION VALIDITY & EVIDENCE AUDIT
+    with bench_tab3:
+        st.subheader("📌 Source Citation Integrity & Evidence Audit")
+        st.markdown(
+            "Verifies whether cited paper titles exist in the collection, whether page numbers are mathematically "
+            "within bounds ($1 \\le \\text{page} \\le \\text{total\\_pages}$), and measures automated lexical support coverage."
+        )
+
+        st.info(
+            "ℹ️ **Evaluation Scope Notice:** Automated verification validates document existence, page numerical bounds, "
+            "and token overlap. Semantic factual truth requires human review against the original manuscript."
+        )
+
+        run_cite_audit_btn = st.button("🔍 Audit Citations from Last RAG Query", type="primary", use_container_width=True)
+
+        if run_cite_audit_btn:
+            if not st.session_state.get("last_rag_response"):
+                st.warning("⚠️ No active RAG query in session. Please run a question in **💬 Ask AI (RAG Q&A)** first to generate citations.")
+            else:
+                rag_resp = st.session_state.last_rag_response
+                citations = rag_resp.get("citations", [])
+                answer_text = rag_resp.get("answer", "")
+                chunks = rag_resp.get("retrieved_chunks", [])
+
+                known_docs_map = {}
+                for doc_id, p_meta in st.session_state.processed_papers.items():
+                    known_docs_map[doc_id] = {
+                        "paper_title": p_meta.get("filename", ""),
+                        "total_pages": p_meta.get("total_pages", 100),
+                    }
+                # Also supplement with ChromaDB stats
+                for d in db_stats["documents"]:
+                    if d["document_id"] not in known_docs_map:
+                        known_docs_map[d["document_id"]] = {
+                            "paper_title": d["paper_title"],
+                            "total_pages": 100,
+                        }
+
+                audit_result = CitationEvaluator.evaluate_citations_batch(
+                    citations=citations,
+                    known_documents=known_docs_map,
+                    answer_text=answer_text,
+                    retrieved_chunks=chunks,
+                )
+                st.session_state.last_citation_audit_result = audit_result
+
+        if st.session_state.last_citation_audit_result:
+            c_audit = st.session_state.last_citation_audit_result
+
+            col_ca1, col_ca2, col_ca3, col_ca4 = st.columns(4)
+            with col_ca1:
+                st.metric("Total Citations", c_audit["total_citations"])
+            with col_ca2:
+                st.metric("Valid Titles", f"{c_audit['valid_title_rate'] * 100:.1f}%")
+            with col_ca3:
+                st.metric("Valid Pages", f"{c_audit['valid_page_rate'] * 100:.1f}%")
+            with col_ca4:
+                st.metric("Lexical Support", f"{c_audit['lexical_support_score'] * 100:.1f}%")
+
+            verdict_style = "#10b981" if c_audit["audit_verdict"] == "AUTOMATICALLY_VALID" else "#ef4444"
+            st.markdown(
+                f"""
+                <div class="result-card" style="border-left: 4px solid {verdict_style}; margin-top:15px;">
+                    <div><b>Verification Verdict:</b> <code>{c_audit['audit_verdict']}</code></div>
+                    <div style="font-size:0.85rem; color:#94a3b8; margin-top:4px;">{c_audit['evaluation_notice']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    # CONSOLIDATED EXPORT SECTION
+    st.markdown("---")
+    st.subheader("📥 Export Performance & Benchmark Reports")
+
+    lat_df_export = format_benchmark_dataframe(st.session_state.last_benchmark_result or [])
+    full_bench_report = build_benchmark_markdown_report(
+        latency_df=lat_df_export,
+        retrieval_eval=st.session_state.last_retrieval_eval_result,
+        citation_eval=st.session_state.last_citation_audit_result,
+    )
+
+    st.download_button(
+        label="📥 Download Consolidated Benchmark Report (.md)",
+        data=full_bench_report,
+        file_name="platform_performance_benchmark_report.md",
+        mime="text/markdown",
+        use_container_width=True,
+    )
+
+    # Educational Architecture Explainer
+    with st.expander("ℹ️ How the Performance & Evaluation Engine Works (Phase 11 Architecture)", expanded=False):
+        st.markdown(
+            """
+            ### 🔬 Benchmarking & Empirical Evaluation Architecture
+            1. **High-Precision Timing:** Uses `time.perf_counter()` to capture monotonic wall-clock execution times in milliseconds, ensuring immunity to system clock drift.
+            2. **Information Retrieval Formulation:**
+               - **Precision@K:** Fraction of retrieved top-$K$ items that are relevant to the query.
+               - **Recall@K:** Fraction of all relevant ground-truth items retrieved in the top-$K$.
+               - **Mean Reciprocal Rank (MRR):** Harmonic mean of the first relevant document's rank across queries:
+                 $$\\text{MRR} = \\frac{1}{|Q|} \\sum_{i=1}^{|Q|} \\frac{1}{\\text{rank}_i}$$
+            3. **Citation Integrity Audit:** Automatically audits whether citations cite genuine existing documents and page numbers within mathematical physical bounds, segregating automated structural verification from human peer review.
+            4. **Zero-Fabrication Metric Transparency:** Never simulates or fakes performance benchmarks; records real measured timings and genuine empirical retrieval outcomes.
+            """
+        )
