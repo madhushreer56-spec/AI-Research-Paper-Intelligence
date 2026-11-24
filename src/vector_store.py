@@ -77,6 +77,15 @@ class VectorStore:
                 f"Failed to initialize ChromaDB persistent client at '{self.persist_directory}': {exc}"
             ) from exc
 
+    def count(self) -> int:
+        """
+        Return the total number of chunks stored in the collection.
+
+        Returns:
+            int: Number of records in the collection.
+        """
+        return self.collection.count()
+
     def add_chunks(self, chunks: List[Dict[str, Any]]) -> int:
         """
         Add or upsert a list of chunk dictionaries with their embeddings and metadata.

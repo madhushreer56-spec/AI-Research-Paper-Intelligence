@@ -3,7 +3,7 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 5: ChromaDB Integration and Vector Database Storage
+Phase 6: Semantic Search and Relevant Context Retrieval
 """
 
 import streamlit as st
@@ -31,6 +31,7 @@ from src.text_cleaner import clean_text
 from src.text_chunker import TextChunker
 from src.embeddings import EmbeddingService, EmbeddingError
 from src.vector_store import VectorStore, VectorStoreError
+from src.retriever import Retriever, RetrievalError, InvalidQueryError
 from utils.helpers import format_file_size
 
 # -----------------------------------------------------------------------------
@@ -136,6 +137,23 @@ st.markdown(
         align-items: center;
         justify-content: space-between;
     }
+    .result-card {
+        background-color: #1a202c;
+        border: 1px solid #2d3748;
+        border-left: 4px solid #38ef7d;
+        border-radius: 8px;
+        padding: 16px;
+        margin-bottom: 14px;
+    }
+    .score-badge {
+        background-color: #064e3b;
+        color: #34d399;
+        font-weight: 700;
+        padding: 3px 8px;
+        border-radius: 6px;
+        font-size: 0.85rem;
+        border: 1px solid #059669;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -152,6 +170,9 @@ if "paper_chunks" not in st.session_state:
 
 if "paper_embeddings" not in st.session_state:
     st.session_state.paper_embeddings = {}  # doc_id -> list of chunks with embeddings
+
+if "last_search_results" not in st.session_state:
+    st.session_state.last_search_results = None
 
 # Initialize vector store instance
 try:
@@ -188,7 +209,7 @@ with st.sidebar:
         [
             "🏠 Home Dashboard",
             "📤 Upload Research Papers",
-            "💬 Ask AI (RAG Q&A)",
+            "🔍 Semantic Search",
             "📑 Paper Summarization",
             "⚖️ Compare Papers",
             "💡 Research Insights",
@@ -253,7 +274,7 @@ with st.sidebar:
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 5 Active:</b> ChromaDB persistent vector database online."
+        "<b>Phase 6 Active:</b> Semantic search and page-attributed context retrieval online."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -321,10 +342,10 @@ if navigation_choice == "🏠 Home Dashboard":
             Chunk --> Embed[5. Sentence-Transformers: all-MiniLM-L6-v2]
             Embed --> VectorDB[(6. ChromaDB Persistent Store)]
             Query[User Question] --> QEmbed[Vectorize Query]
-            QEmbed --> Search[Semantic Vector Search]
+            QEmbed --> Search[Semantic Vector Search: Cosine Similarity]
             VectorDB -.-> Search
             Search --> Context[Ranked Context Chunks + Citations]
-            Context --> LLM[7. Configured LLM Engine]
+            Context --> LLM[7. Configured LLM Engine (Phase 7)]
             Query --> LLM
             LLM --> Output[8. Grounded Answer with Source References]
         ```
@@ -338,7 +359,7 @@ if navigation_choice == "🏠 Home Dashboard":
         2. **Extract & Clean:** PyMuPDF extracts page text with 1-based indexing, sanitizing line breaks and unprintable tokens.
         3. **Generate Chunks:** Text is split using an isolated page-level sliding window with metadata preservation.
         4. **Vectorize & Index:** Sentence Transformers generates 384-d vectors, which are persisted to ChromaDB.
-        5. **Query & Chat (Phase 6):** Ask domain-specific research questions with verifiable page citations.
+        5. **Semantic Search:** Go to **Semantic Search** to query across papers and inspect top ranked passages.
         """
     )
 
@@ -505,8 +526,6 @@ elif navigation_choice == "📤 Upload Research Papers":
             doc_chunks = st.session_state.paper_chunks.get(doc_id, [])
             doc_embeddings = st.session_state.paper_embeddings.get(doc_id, [])
             is_vectorized = len(doc_embeddings) > 0
-
-            # Check if this document exists in ChromaDB
             is_in_chroma = doc_id in {d["document_id"] for d in db_stats["documents"]}
 
             expander_title = (
@@ -690,22 +709,150 @@ elif navigation_choice == "📤 Upload Research Papers":
             st.warning("All records cleared from ChromaDB.")
             st.rerun()
 
-elif navigation_choice == "💬 Ask AI (RAG Q&A)":
-    st.header("💬 Ask AI: Grounded Research Paper Q&A")
+elif navigation_choice == "🔍 Semantic Search":
+    st.header("🔍 Semantic Search & Context Retrieval")
     st.markdown(
-        "Ask questions grounded strictly in the contents of your uploaded research papers. "
-        "Answers include verifiable page citations."
+        "Ask natural-language questions to retrieve the most semantically relevant passages "
+        "across your indexed research papers using Sentence Transformers and ChromaDB."
     )
-    st.chat_message("assistant").write(
-        "Hello! Chunks and embeddings are now active in ChromaDB. In **Phase 6**, "
-        "I will connect retrieval to the LLM to provide grounded answers with citations!"
-    )
-    user_query = st.chat_input("Ask a research question (e.g., 'What loss function was proposed in the paper?')")
-    if user_query:
-        st.chat_message("user").write(user_query)
-        st.chat_message("assistant").write(
-            "⏳ *RAG query engine pipeline will be activated in Phase 6.*"
+
+    if not db_connected or db_stats["total_chunks"] == 0:
+        st.warning(
+            "⚠️ **No research papers currently indexed in ChromaDB.**\n\n"
+            "Please navigate to **📤 Upload Research Papers** to upload, vectorize, and store your PDFs before searching."
         )
+    else:
+        # Search Query Input Bar
+        search_query = st.text_input(
+            "Enter research question or concept to search for:",
+            placeholder="e.g., What optimization algorithm and learning rate schedule are used?",
+            help="Enter any scientific concept, methodology, or empirical question in plain English.",
+        )
+
+        # Search Parameter Configuration Row
+        col_s1, col_s2, col_s3 = st.columns([2, 1, 1])
+
+        with col_s1:
+            # Paper filter dropdown populated directly from ChromaDB
+            paper_filter_options = ["All Indexed Papers"] + [
+                f"{d['paper_title']} ({d['document_id']})" for d in db_stats["documents"]
+            ]
+            selected_paper_option = st.selectbox(
+                "Filter by research paper:",
+                options=paper_filter_options,
+                help="Search across all indexed literature or narrow retrieval to a specific document.",
+            )
+
+            selected_doc_id = None
+            if selected_paper_option != "All Indexed Papers":
+                # Extract document_id from option string (last part inside parentheses)
+                selected_doc_id = selected_paper_option.split("(")[-1].rstrip(")")
+
+        with col_s2:
+            search_top_k = st.slider(
+                "Number of results (top-k):",
+                min_value=1,
+                max_value=10,
+                value=5,
+                help="Maximum number of relevant chunks to retrieve.",
+            )
+
+        with col_s3:
+            min_similarity_slider = st.slider(
+                "Min Similarity Threshold:",
+                min_value=0.0,
+                max_value=0.9,
+                value=0.0,
+                step=0.05,
+                help="Filter out passages with similarity scores below this threshold. Default 0.0 returns top-k regardless of threshold.",
+            )
+
+        # Trigger search button
+        search_btn_clicked = st.button("🔎 Search Research Papers", type="primary", use_container_width=True)
+
+        if search_btn_clicked:
+            if not search_query.strip():
+                st.warning("⚠️ Please enter a question or search query.")
+            else:
+                try:
+                    retriever = Retriever(vector_store=vector_store, embedding_service=EmbeddingService())
+                    with st.spinner("Generating query vector and searching ChromaDB..."):
+                        results = retriever.retrieve(
+                            query=search_query,
+                            top_k=search_top_k,
+                            document_id=selected_doc_id,
+                            min_similarity=min_similarity_slider if min_similarity_slider > 0.0 else None,
+                        )
+                        st.session_state.last_search_results = {
+                            "query": search_query,
+                            "results": results,
+                        }
+                except Exception as exc:
+                    st.error(f"❌ Search Error: {exc}")
+
+        # Display Search Results if available
+        if st.session_state.last_search_results:
+            last_q = st.session_state.last_search_results["query"]
+            results = st.session_state.last_search_results["results"]
+
+            st.markdown("---")
+            st.markdown(f"### 🎯 Results for: *\"{last_q}\"*")
+
+            if not results:
+                st.info(
+                    f"No passages met the minimum similarity threshold ({min_similarity_slider:.2f}) "
+                    f"for this query. Try lowering the threshold or refining your search terms."
+                )
+            else:
+                st.success(f"Retrieved **{len(results)}** passage(s) ranked by semantic relevance:")
+
+                for idx, r in enumerate(results, start=1):
+                    similarity_pct = r["similarity_score"] * 100
+                    expander_label = (
+                        f"Rank #{idx} | {r['paper_title']} (Page {r['page_number']}) — "
+                        f"Match: {similarity_pct:.1f}%"
+                    )
+
+                    with st.expander(expander_label, expanded=(idx <= 2)):
+                        col_m1, col_m2, col_m3, col_m4 = st.columns(4)
+                        with col_m1:
+                            st.write(f"**Similarity Score:** `{r['similarity_score']:.4f}`")
+                        with col_m2:
+                            st.write(f"**Cosine Distance:** `{r['distance']:.4f}`")
+                        with col_m3:
+                            st.write(f"**Page Number:** `Page {r['page_number']}`")
+                        with col_m4:
+                            st.write(f"**Chunk ID:** `{r['chunk_id']}`")
+
+                        st.markdown(
+                            f"""
+                            <div class="result-card">
+                                <div style="font-size:0.95rem; color:#f1f5f9; line-height:1.6; white-space:pre-wrap;">{r['text']}</div>
+                                <div style="margin-top:10px; font-size:0.8rem; color:#94a3b8; border-top:1px solid #334155; padding-top:6px;">
+                                    📌 <b>Source Citation:</b> <i>{r['paper_title']}</i>, Page {r['page_number']} (Chunk #{r['chunk_index']})
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+        # Educational Callout
+        st.markdown("---")
+        with st.expander("ℹ️ How Semantic Search & Similarity Scoring Work", expanded=False):
+            st.markdown(
+                """
+                ### 📐 The Mathematics of Semantic Search
+                1. **Query Embedding:** The user's query is encoded into a 384-dimensional vector $\\mathbf{q}$ using `all-MiniLM-L6-v2` and unit-normalized ($\\|\\mathbf{q}\\|_2 = 1$).
+                2. **Cosine Distance in ChromaDB:** ChromaDB computes the cosine distance $d$ between $\\mathbf{q}$ and each document chunk vector $\\mathbf{c}$:
+                   $$d(\\mathbf{q}, \\mathbf{c}) = 1 - (\\mathbf{q} \\cdot \\mathbf{c})$$
+                3. **Similarity Score Calculation:** We convert this distance into a human-interpretable relevance score:
+                   $$\\text{similarity\\_score} = 1 - d(\\mathbf{q}, \\mathbf{c})$$
+                   - Score $\\approx 1.0$: Strong semantic match (nearly identical concept).
+                   - Score $\\approx 0.0$: Orthogonal / unrelated context.
+                4. **Threshold Selection:** Because different queries and technical domains have natural variance in vector density, there is no universal threshold. The adjustable slider allows tuning precision vs recall.
+                5. **Connection to RAG (Phase 7):** In the next phase, these top-$k$ retrieved passages are formatted into a prompt and provided as context to the LLM to generate verifiable, citation-backed answers.
+                """
+            )
 
 elif navigation_choice == "📑 Paper Summarization":
     st.header("📑 Canonical Research Paper Summarization")
