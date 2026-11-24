@@ -3,7 +3,7 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 6: Semantic Search and Relevant Context Retrieval
+Phase 7: LLM API Integration and Complete RAG Pipeline
 """
 
 import streamlit as st
@@ -32,6 +32,9 @@ from src.text_chunker import TextChunker
 from src.embeddings import EmbeddingService, EmbeddingError
 from src.vector_store import VectorStore, VectorStoreError
 from src.retriever import Retriever, RetrievalError, InvalidQueryError
+from src.llm_service import LLMService, LLMError, APIKeyMissingError, ProviderNotSupportedError
+from src.rag_pipeline import RAGPipeline
+from utils.citations import extract_citations, format_citations_markdown
 from utils.helpers import format_file_size
 
 # -----------------------------------------------------------------------------
@@ -154,6 +157,26 @@ st.markdown(
         font-size: 0.85rem;
         border: 1px solid #059669;
     }
+    .answer-card {
+        background: linear-gradient(135deg, #131b2e 0%, #17233d 100%);
+        border: 1px solid #3b82f6;
+        border-left: 5px solid #60a5fa;
+        border-radius: 10px;
+        padding: 20px 24px;
+        margin-bottom: 20px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    }
+    .citation-card {
+        background-color: #111827;
+        border: 1px solid #374151;
+        border-left: 3px solid #10b981;
+        border-radius: 6px;
+        padding: 10px 14px;
+        margin-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -174,6 +197,9 @@ if "paper_embeddings" not in st.session_state:
 if "last_search_results" not in st.session_state:
     st.session_state.last_search_results = None
 
+if "last_rag_response" not in st.session_state:
+    st.session_state.last_rag_response = None
+
 # Initialize vector store instance
 try:
     vector_store = VectorStore()
@@ -185,6 +211,19 @@ except Exception as exc:
     db_connected = False
     db_error_msg = str(exc)
     db_stats = {"total_chunks": 0, "total_documents": 0, "documents": []}
+
+# Initialize LLM service instance
+try:
+    llm_service = LLMService()
+    llm_info = llm_service.get_provider_info()
+except Exception as exc:
+    llm_service = None
+    llm_info = {
+        "provider": LLM_PROVIDER,
+        "model": "Unknown",
+        "configured": False,
+        "temperature": 0.0,
+    }
 
 # -----------------------------------------------------------------------------
 # 3. Sidebar Navigation & System Telemetry
@@ -209,6 +248,7 @@ with st.sidebar:
         [
             "🏠 Home Dashboard",
             "📤 Upload Research Papers",
+            "💬 Ask AI (RAG Q&A)",
             "🔍 Semantic Search",
             "📑 Paper Summarization",
             "⚖️ Compare Papers",
@@ -269,12 +309,15 @@ with st.sidebar:
     st.write(f"**Collection:** `{CHROMA_COLLECTION_NAME}`")
     st.write(f"**Embedding Model:** `{EMBEDDING_MODEL_NAME}`")
     st.write(f"**Dimensions:** `384`")
-    st.write(f"**LLM Provider:** `{LLM_PROVIDER.upper()}`")
+    st.write(f"**LLM Provider:** `{llm_info['provider'].upper()}`")
+    st.write(f"**LLM Model:** `{llm_info['model']}`")
+    status_pill = "🟢 Active" if llm_info["configured"] else "⚠️ Missing Key"
+    st.write(f"**API Status:** {status_pill}")
 
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 6 Active:</b> Semantic search and page-attributed context retrieval online."
+        "<b>Phase 7 Active:</b> End-to-end RAG question-answering with LLM synthesis and verified citations."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -360,6 +403,7 @@ if navigation_choice == "🏠 Home Dashboard":
         3. **Generate Chunks:** Text is split using an isolated page-level sliding window with metadata preservation.
         4. **Vectorize & Index:** Sentence Transformers generates 384-d vectors, which are persisted to ChromaDB.
         5. **Semantic Search:** Go to **Semantic Search** to query across papers and inspect top ranked passages.
+        6. **Ask AI (RAG Q&A):** Go to **Ask AI (RAG Q&A)** to obtain synthesized, citation-backed answers powered by your configured LLM.
         """
     )
 
@@ -708,6 +752,222 @@ elif navigation_choice == "📤 Upload Research Papers":
             vector_store.clear_collection()
             st.warning("All records cleared from ChromaDB.")
             st.rerun()
+
+elif navigation_choice == "💬 Ask AI (RAG Q&A)":
+    st.header("💬 Ask AI — Grounded Research Paper Q&A (RAG)")
+    st.markdown(
+        "Ask complex academic questions and receive answers synthesized strictly from your uploaded "
+        "research papers with verifiable source citations and page numbers. Powered by Retrieval-Augmented Generation."
+    )
+
+    # Provider & Model telemetry banner
+    col_p1, col_p2, col_p3 = st.columns([2, 1, 1])
+    with col_p1:
+        st.caption(
+            f"🧠 **Active LLM Provider:** `{llm_info['provider'].upper()}` | "
+            f"**Model:** `{llm_info['model']}` | **Temperature:** `{llm_info['temperature']:.1f}`"
+        )
+    with col_p2:
+        if llm_info["configured"]:
+            st.markdown('<span class="status-badge">🟢 API Key Connected</span>', unsafe_allow_html=True)
+        else:
+            st.markdown(
+                '<span class="status-badge" style="background-color:#451a03; color:#fbbf24; border-color:#d97706;">⚠️ API Key Missing</span>',
+                unsafe_allow_html=True,
+            )
+    with col_p3:
+        if st.button("🔄 Refresh System"):
+            st.rerun()
+
+    if not llm_info["configured"]:
+        st.warning(
+            f"⚠️ **{llm_info['provider'].upper()} API Key is not set in `.env`!**\n\n"
+            f"To enable AI answer generation:\n"
+            f"1. Open the `.env` file in the project root.\n"
+            f"2. Add your API key for `{llm_info['provider'].upper()}_API_KEY` (e.g. from Groq Console or Google AI Studio).\n"
+            f"3. Save the file and click **Refresh System** above."
+        )
+
+    if not db_connected or db_stats["total_chunks"] == 0:
+        st.warning(
+            "⚠️ **No research papers currently indexed in ChromaDB.**\n\n"
+            "Please navigate to **📤 Upload Research Papers** to upload, vectorize, and store your PDFs before asking questions."
+        )
+    else:
+        # Example queries pills
+        st.markdown("**💡 Example Research Questions:**")
+        ex_col1, ex_col2, ex_col3 = st.columns(3)
+        sample_q = ""
+        with ex_col1:
+            if st.button("📐 Attention Architecture", use_container_width=True):
+                sample_q = "How does the multi-head self-attention mechanism work, and what are its mathematical formulas?"
+        with ex_col2:
+            if st.button("📊 Training & Optimizer", use_container_width=True):
+                sample_q = "What optimizer, learning rate schedule, and regularization methods were used during training?"
+        with ex_col3:
+            if st.button("⚖️ Benchmark Results", use_container_width=True):
+                sample_q = "What were the primary evaluation datasets and benchmark results achieved by the proposed approach?"
+
+        # Main Question Input
+        default_query = sample_q if sample_q else ""
+        user_query = st.text_input(
+            "Enter your research question:",
+            value=default_query,
+            placeholder="e.g., How does the scaled dot-product attention compute weights and values?",
+            help="Ask any factual or methodological question about the indexed research papers.",
+        )
+
+        # RAG Parameters Controls
+        col_c1, col_c2, col_c3 = st.columns([2, 1, 1])
+        with col_c1:
+            rag_paper_options = ["All Indexed Papers"] + [
+                f"{d['paper_title']} ({d['document_id']})" for d in db_stats["documents"]
+            ]
+            rag_paper_choice = st.selectbox(
+                "Scope search to paper:",
+                options=rag_paper_options,
+                key="rag_paper_scope",
+                help="Narrow context retrieval to a single paper or search across all indexed literature.",
+            )
+            rag_doc_id = None
+            if rag_paper_choice != "All Indexed Papers":
+                rag_doc_id = rag_paper_choice.split("(")[-1].rstrip(")")
+
+        with col_c2:
+            rag_top_k = st.slider(
+                "Context chunks (top-k):",
+                min_value=1,
+                max_value=10,
+                value=5,
+                key="rag_top_k",
+                help="Number of most relevant passages retrieved to construct the LLM prompt.",
+            )
+
+        with col_c3:
+            rag_min_sim = st.slider(
+                "Min Similarity Threshold:",
+                min_value=0.0,
+                max_value=0.9,
+                value=0.0,
+                step=0.05,
+                key="rag_min_sim",
+                help="Filter out weak context chunks below this cosine similarity threshold.",
+            )
+
+        # Trigger Button
+        ask_ai_btn = st.button("🤖 Generate Answer with Citations", type="primary", use_container_width=True)
+
+        if ask_ai_btn:
+            if not user_query.strip():
+                st.warning("⚠️ Please enter a question to ask the AI.")
+            elif not llm_info["configured"]:
+                st.error(
+                    f"❌ Cannot generate answer: {llm_info['provider'].upper()} API key is not configured in `.env`. "
+                    f"Please add `{llm_info['provider'].upper()}_API_KEY` to `.env`."
+                )
+            else:
+                try:
+                    with st.spinner(
+                        f"Searching ChromaDB & generating grounded answer using {llm_info['provider'].upper()} ({llm_info['model']})..."
+                    ):
+                        retriever = Retriever(vector_store=vector_store, embedding_service=EmbeddingService())
+                        pipeline = RAGPipeline(retriever=retriever, llm_service=llm_service)
+                        response = pipeline.answer_question(
+                            query=user_query,
+                            top_k=rag_top_k,
+                            document_id=rag_doc_id,
+                            min_similarity=rag_min_sim if rag_min_sim > 0.0 else None,
+                        )
+                        st.session_state.last_rag_response = response
+                except APIKeyMissingError as exc:
+                    st.error(f"❌ API Key Error: {exc}")
+                except (LLMError, RetrievalError, InvalidQueryError) as exc:
+                    st.error(f"❌ RAG Error: {exc}")
+                except Exception as exc:
+                    st.error(f"❌ Unexpected Error: {exc}")
+
+        # Display Response
+        if st.session_state.last_rag_response:
+            resp = st.session_state.last_rag_response
+            st.markdown("---")
+            st.markdown(f"### ❓ Question: *\"{resp['query']}\"*")
+
+            # Answer Card
+            st.markdown("#### 💬 Synthesized Answer")
+            st.markdown(
+                f"""
+                <div class="answer-card">
+                    <div style="font-size:1.05rem; line-height:1.7; color:#f8fafc; white-space:pre-wrap;">{resp['answer']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # Verified Source Citations
+            st.markdown("#### 📌 Verified Source Citations")
+            if not resp["citations"]:
+                st.info("No supporting citations were found in the uploaded documents for this question.")
+            else:
+                col_c_left, col_c_right = st.columns([3, 2])
+                with col_c_left:
+                    for idx, cite in enumerate(resp["citations"], start=1):
+                        relevance_pct = cite["similarity_score"] * 100
+                        st.markdown(
+                            f"""
+                            <div class="citation-card">
+                                <div>
+                                    <span style="font-weight:700; color:#60a5fa;">[{idx}] {cite['paper_title']}</span>
+                                    <span style="color:#94a3b8; margin-left:8px;">Page {cite['page_number']}</span>
+                                </div>
+                                <span class="score-badge">{relevance_pct:.1f}% Relevance</span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                with col_c_right:
+                    st.markdown("**Citation Markdown (Copyable):**")
+                    st.code(resp["citations_markdown"], language="markdown")
+
+            # Retrieved Evidence Inspector
+            with st.expander(
+                f"🔍 Inspect Retrieved Context Evidence ({len(resp['retrieved_chunks'])} Passages)",
+                expanded=False,
+            ):
+                if not resp["retrieved_chunks"]:
+                    st.write("No context passages were retrieved.")
+                else:
+                    for idx, chunk in enumerate(resp["retrieved_chunks"], start=1):
+                        score_pct = chunk.get("similarity_score", 0.0) * 100
+                        st.markdown(
+                            f"""
+                            <div class="chunk-box">
+                                <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+                                    <span class="tech-pill"><b>Passage #{idx}: {chunk.get('paper_title')} (Page {chunk.get('page_number')})</b></span>
+                                    <span class="score-badge">{score_pct:.1f}% Relevance</span>
+                                </div>
+                                <div style="font-size:0.9rem; color:#e2e8f0; white-space:pre-wrap;">{chunk.get('text')}</div>
+                                <div style="margin-top:6px; font-size:0.75rem; color:#64748b;">
+                                    Chunk ID: <code>{chunk.get('chunk_id')}</code> | Distance: <code>{chunk.get('distance', 0.0):.4f}</code>
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+            # Educational Architecture Explainer
+            st.markdown("---")
+            with st.expander("ℹ️ How the Complete RAG Pipeline Works (Phase 7 Architecture)", expanded=False):
+                st.markdown(
+                    f"""
+                    ### 🔬 Step-by-Step RAG Execution
+                    1. **Query Vectorization:** The user's query is converted into a 384-d normalized vector using `all-MiniLM-L6-v2`.
+                    2. **Semantic Retrieval:** ChromaDB performs approximate nearest neighbor search (HNSW with Cosine Distance) to retrieve the top-{rag_top_k} most relevant passages.
+                    3. **Context Construction:** Retrieved passages are structured with source titles and page numbers into a formal prompt.
+                    4. **Strict Grounding:** The prompt instructs the LLM (`{llm_info['model']}`) to answer strictly from the context, refuse speculation, and cite exact page numbers.
+                    5. **Zero-Hallucination Fallback:** If retrieval yields 0 relevant passages or similarity falls below threshold, the pipeline refuses immediately without spending LLM tokens.
+                    6. **Citation Extraction:** Citations are extracted and deduplicated by `(paper_title, page_number)` to provide auditable source references.
+                    """
+                )
 
 elif navigation_choice == "🔍 Semantic Search":
     st.header("🔍 Semantic Search & Context Retrieval")
