@@ -3,11 +3,12 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 8: Structured Research Paper Summarization Engine
+Phase 9: Multi-Paper Comparative Matrix
 """
 
 import streamlit as st
 import numpy as np
+import pandas as pd
 from pathlib import Path
 
 from config.settings import (
@@ -41,6 +42,12 @@ from src.summarizer import (
     SummarizationError,
     PaperNotFoundError,
     DimensionNotFoundError,
+)
+from src.comparator import (
+    PaperComparator,
+    COMPARATIVE_DIMENSIONS,
+    ComparisonError,
+    InsufficientPapersError,
 )
 from utils.citations import extract_citations, format_citations_markdown
 from utils.helpers import format_file_size
@@ -211,6 +218,9 @@ if "last_rag_response" not in st.session_state:
 if "last_paper_summary" not in st.session_state:
     st.session_state.last_paper_summary = None
 
+if "last_comparison_result" not in st.session_state:
+    st.session_state.last_comparison_result = None
+
 # Initialize vector store instance
 try:
     vector_store = VectorStore()
@@ -328,7 +338,7 @@ with st.sidebar:
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 8 Active:</b> Structured 8-dimension academic paper summarization engine online."
+        "<b>Phase 9 Active:</b> Multi-paper comparative matrix and gap analysis online."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1359,11 +1369,226 @@ elif navigation_choice == "📑 Paper Summarization":
             )
 
 elif navigation_choice == "⚖️ Compare Papers":
-    st.header("⚖️ Multi-Paper Comparative Matrix")
+    st.header("⚖️ Multi-Paper Comparative Matrix Engine")
     st.markdown(
-        "Select two or more papers to generate side-by-side comparative evaluations of methodologies, datasets, and results."
+        "Select two or more indexed research papers to perform side-by-side comparative evaluations across **9 dimensions**, "
+        "analyze shared paradigms, contrast architectural trade-offs, and discover supported research gaps."
     )
-    st.info("ℹ️ Comparative analysis module will be activated in **Phase 9**.")
+
+    # Telemetry and LLM status banner
+    col_p1, col_p2, col_p3 = st.columns([2, 1, 1])
+    with col_p1:
+        st.caption(
+            f"🧠 **Active LLM Provider:** `{llm_info['provider'].upper()}` | "
+            f"**Model:** `{llm_info['model']}` | **Temperature:** `{llm_info['temperature']:.1f}`"
+        )
+    with col_p2:
+        if llm_info["configured"]:
+            st.markdown('<span class="status-badge">🟢 API Key Connected</span>', unsafe_allow_html=True)
+        else:
+            st.markdown(
+                '<span class="status-badge" style="background-color:#451a03; color:#fbbf24; border-color:#d97706;">⚠️ API Key Missing</span>',
+                unsafe_allow_html=True,
+            )
+    with col_p3:
+        if st.button("🔄 Refresh System", key="compare_refresh_btn"):
+            st.rerun()
+
+    if not llm_info["configured"]:
+        st.warning(
+            f"⚠️ **{llm_info['provider'].upper()} API Key is not set in `.env`!**\n\n"
+            f"To enable comparative analysis, set `{llm_info['provider'].upper()}_API_KEY` in your `.env` file."
+        )
+
+    if not db_connected or db_stats["total_documents"] < 2:
+        st.warning(
+            f"⚠️ **At least 2 research papers must be indexed in ChromaDB to perform comparative evaluation.**\n\n"
+            f"Currently indexed papers: **{db_stats['total_documents']}**.\n\n"
+            f"Please navigate to **📤 Upload Research Papers** to upload and vectorize additional literature."
+        )
+    else:
+        # Multi-paper selection widget
+        paper_options = [
+            f"{d['paper_title']} ({d['document_id']})" for d in db_stats["documents"]
+        ]
+
+        selected_paper_options = st.multiselect(
+            "Select 2 or more research papers to compare:",
+            options=paper_options,
+            default=paper_options[: min(3, len(paper_options))],
+            help="Choose between 2 and 5 indexed papers for side-by-side comparative evaluation.",
+        )
+
+        selected_doc_ids = [opt.split("(")[-1].rstrip(")") for opt in selected_paper_options]
+
+        # Dimension selection expander
+        with st.expander("⚙️ Select Comparative Dimensions to Include", expanded=False):
+            st.caption("All 9 canonical dimensions are selected by default for comprehensive scientific literature review:")
+            chosen_dimensions = st.multiselect(
+                "Dimensions:",
+                options=COMPARATIVE_DIMENSIONS,
+                default=COMPARATIVE_DIMENSIONS,
+                help="Deselect any dimension you wish to exclude from the comparison matrix.",
+            )
+
+        # Trigger comparison button
+        gen_compare_btn = st.button("⚖️ Generate Comparative Matrix", type="primary", use_container_width=True)
+
+        if gen_compare_btn:
+            if not llm_info["configured"]:
+                st.error(
+                    f"❌ Cannot compare: {llm_info['provider'].upper()} API key is not configured in `.env`."
+                )
+            elif len(selected_doc_ids) < 2:
+                st.warning("⚠️ Please select at least 2 distinct research papers to compare.")
+            elif not chosen_dimensions:
+                st.warning("⚠️ Please select at least one comparative dimension.")
+            else:
+                try:
+                    with st.spinner(
+                        f"Extracting multi-paper evidence & synthesizing comparative matrix using {llm_info['provider'].upper()} ({llm_info['model']})..."
+                    ):
+                        retriever = Retriever(vector_store=vector_store, embedding_service=EmbeddingService())
+                        comparator = PaperComparator(retriever=retriever, llm_service=llm_service)
+                        comparison_res = comparator.compare_papers(
+                            document_ids=selected_doc_ids,
+                            dimensions=chosen_dimensions,
+                        )
+                        st.session_state.last_comparison_result = comparison_res
+                except APIKeyMissingError as exc:
+                    st.error(f"❌ API Key Error: {exc}")
+                except (ComparisonError, RetrievalError, LLMError) as exc:
+                    st.error(f"❌ Comparison Error: {exc}")
+                except Exception as exc:
+                    st.error(f"❌ Unexpected Error: {exc}")
+
+        # Display Comparison Results
+        if st.session_state.last_comparison_result:
+            c_res = st.session_state.last_comparison_result
+
+            paper_titles_list = list(c_res["paper_titles"].values())
+            st.markdown("---")
+            st.markdown(f"## ⚖️ Comparative Evaluation: {' vs '.join(paper_titles_list)}")
+            st.caption(f"Compared {len(paper_titles_list)} papers | Generated with: `{c_res['provider']} ({c_res['model']})`")
+
+            # 1. Interactive Comparison Matrix (DataFrame)
+            st.markdown("### 📊 1. Side-by-Side Comparison Matrix")
+            st.dataframe(
+                c_res["dataframe"],
+                use_container_width=True,
+                height=min(400, 45 * len(c_res["dimensions"]) + 40),
+            )
+
+            # Expandable per-dimension detailed breakdown cards
+            with st.expander("🔍 Inspect Dimension-by-Dimension Comparison Cards", expanded=False):
+                matrix_data = c_res.get("matrix", {})
+                for dim_title, papers_dict in matrix_data.items():
+                    st.markdown(f"#### 📌 {dim_title}")
+                    for p_title, p_content in papers_dict.items():
+                        is_missing = "Not explicitly stated" in p_content
+                        if is_missing:
+                            st.markdown(
+                                f"""
+                                <div style="background-color:#1e293b; border-left:3px solid #f59e0b; padding:8px 12px; border-radius:6px; margin-bottom:8px; font-size:0.9rem; color:#fbbf24;">
+                                    <b>{p_title}:</b> {p_content}
+                                </div>
+                                """,
+                                unsafe_allow_html=True,
+                            )
+                        else:
+                            st.markdown(
+                                f"""
+                                <div class="chunk-box" style="margin-bottom:8px;">
+                                    <span style="font-weight:700; color:#60a5fa;">{p_title}:</span>
+                                    <span style="color:#e2e8f0; margin-left:6px;">{p_content}</span>
+                                </div>
+                                """,
+                                unsafe_allow_html=True,
+                            )
+
+            # 2. Common Methodological Approaches
+            st.markdown("### 🤝 2. Common Methodological Approaches")
+            st.markdown(
+                f"""
+                <div class="result-card" style="border-left: 4px solid #10b981;">
+                    <div style="font-size:0.98rem; line-height:1.7; color:#f1f5f9; white-space:pre-wrap;">{c_res['common_approaches']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # 3. Methodological Differences & Trade-Offs
+            st.markdown("### ⚡ 3. Methodological Differences & Architectural Trade-Offs")
+            st.markdown(
+                f"""
+                <div class="result-card" style="border-left: 4px solid #38bdf8;">
+                    <div style="font-size:0.98rem; line-height:1.7; color:#f1f5f9; white-space:pre-wrap;">{c_res['methodological_differences']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # 4. Supported Research Gaps & Open Challenges
+            st.markdown("### 🔭 4. Supported Research Gaps & Open Challenges")
+            st.markdown(
+                f"""
+                <div class="result-card" style="border-left: 4px solid #f59e0b;">
+                    <div style="font-size:0.98rem; line-height:1.7; color:#f1f5f9; white-space:pre-wrap;">{c_res['research_gaps']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # 5. Verified Source Citations
+            st.markdown("---")
+            st.markdown("### 📌 5. Verified Source Citations Across Compared Papers")
+            citations = c_res.get("citations", [])
+            if not citations:
+                st.info("No supporting citations found across the compared documents.")
+            else:
+                col_c1, col_c2 = st.columns([3, 2])
+                with col_c1:
+                    for idx, cite in enumerate(citations, start=1):
+                        rel_pct = cite["similarity_score"] * 100
+                        st.markdown(
+                            f"""
+                            <div class="citation-card">
+                                <div>
+                                    <span style="font-weight:700; color:#60a5fa;">[{idx}] {cite['paper_title']}</span>
+                                    <span style="color:#94a3b8; margin-left:8px;">Page {cite['page_number']}</span>
+                                </div>
+                                <span class="score-badge">{rel_pct:.1f}% Relevance</span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                with col_c2:
+                    st.markdown("**Citation Markdown (Copyable):**")
+                    st.code(c_res.get("citations_markdown", ""), language="markdown")
+
+            # 6. Download / Export Full Markdown Report
+            st.markdown("---")
+            st.download_button(
+                label="📥 Download Complete Comparative Report (.md)",
+                data=c_res.get("markdown_report", ""),
+                file_name=f"comparison_{'_vs_'.join(selected_doc_ids)}.md",
+                mime="text/markdown",
+                use_container_width=True,
+            )
+
+        # Educational Architecture Explainer
+        st.markdown("---")
+        with st.expander("ℹ️ How the Multi-Paper Comparative Matrix Engine Works (Phase 9 Architecture)", expanded=False):
+            st.markdown(
+                """
+                ### 🔬 Multi-Paper Comparative RAG Architecture
+                1. **Cross-Document Semantic Routing:** When comparing papers $P_1, P_2, \\dots, P_n$, the engine executes targeted vector queries partitioned by document ID, retrieving grounded context passages specifically for each comparative dimension.
+                2. **Side-by-Side Dimensional Alignment:** Each paper's findings are mapped to a unified 9-dimension comparative ontology: Problem/Objectives, Methodologies, Models/Algorithms, Datasets, Setup, Metrics/Results, Contributions, Limitations, and Future Directions.
+                3. **Cross-Paper Synthesis:** The LLM synthesizes common theoretical underpinnings, contrasts architectural trade-offs, and pinpoints unaddressed research gaps across the joint corpus.
+                4. **Page-Attributed Verification:** Every claim across the comparison matrix and cross-paper synthesis references explicit document titles and page numbers e.g. `[Paper Title, Page X]`.
+                5. **Zero-Fabrication Guard:** Dimensions not explicitly covered in a paper are marked *"Not explicitly stated in the paper"*, ensuring complete factual integrity.
+                """
+            )
 
 elif navigation_choice == "💡 Research Insights":
     st.header("💡 Cross-Paper Research Insights & Trends")
