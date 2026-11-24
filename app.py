@@ -3,7 +3,7 @@ AI Research Paper Intelligence Platform
 Main Streamlit Application Entrypoint.
 
 Author: AI Engineer & Technical Mentor
-Phase 7: LLM API Integration and Complete RAG Pipeline
+Phase 8: Structured Research Paper Summarization Engine
 """
 
 import streamlit as st
@@ -34,6 +34,14 @@ from src.vector_store import VectorStore, VectorStoreError
 from src.retriever import Retriever, RetrievalError, InvalidQueryError
 from src.llm_service import LLMService, LLMError, APIKeyMissingError, ProviderNotSupportedError
 from src.rag_pipeline import RAGPipeline
+from src.summarizer import (
+    PaperSummarizer,
+    CANONICAL_DIMENSIONS,
+    DIMENSION_TITLES,
+    SummarizationError,
+    PaperNotFoundError,
+    DimensionNotFoundError,
+)
 from utils.citations import extract_citations, format_citations_markdown
 from utils.helpers import format_file_size
 
@@ -200,6 +208,9 @@ if "last_search_results" not in st.session_state:
 if "last_rag_response" not in st.session_state:
     st.session_state.last_rag_response = None
 
+if "last_paper_summary" not in st.session_state:
+    st.session_state.last_paper_summary = None
+
 # Initialize vector store instance
 try:
     vector_store = VectorStore()
@@ -317,7 +328,7 @@ with st.sidebar:
     st.markdown("---")
     st.markdown(
         "<div style='font-size: 0.8rem; color: #888;'>"
-        "<b>Phase 7 Active:</b> End-to-end RAG question-answering with LLM synthesis and verified citations."
+        "<b>Phase 8 Active:</b> Structured 8-dimension academic paper summarization engine online."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1115,11 +1126,237 @@ elif navigation_choice == "🔍 Semantic Search":
             )
 
 elif navigation_choice == "📑 Paper Summarization":
-    st.header("📑 Canonical Research Paper Summarization")
+    st.header("📑 Canonical Research Paper Summarization Engine")
     st.markdown(
-        "Extract structured, evidence-backed summaries across 8 dimensions without hallucinated claims."
+        "Synthesize research papers across **8 canonical academic dimensions** with grounded in-text citations "
+        "and exact page numbers without hallucination."
     )
-    st.info("ℹ️ Paper summarization engine will be activated in **Phase 8**.")
+
+    # Telemetry and LLM status banner
+    col_p1, col_p2, col_p3 = st.columns([2, 1, 1])
+    with col_p1:
+        st.caption(
+            f"🧠 **Active LLM Provider:** `{llm_info['provider'].upper()}` | "
+            f"**Model:** `{llm_info['model']}` | **Temperature:** `{llm_info['temperature']:.1f}`"
+        )
+    with col_p2:
+        if llm_info["configured"]:
+            st.markdown('<span class="status-badge">🟢 API Key Connected</span>', unsafe_allow_html=True)
+        else:
+            st.markdown(
+                '<span class="status-badge" style="background-color:#451a03; color:#fbbf24; border-color:#d97706;">⚠️ API Key Missing</span>',
+                unsafe_allow_html=True,
+            )
+    with col_p3:
+        if st.button("🔄 Refresh System", key="summary_refresh_btn"):
+            st.rerun()
+
+    if not llm_info["configured"]:
+        st.warning(
+            f"⚠️ **{llm_info['provider'].upper()} API Key is not set in `.env`!**\n\n"
+            f"To enable paper summarization, set `{llm_info['provider'].upper()}_API_KEY` in your `.env` file."
+        )
+
+    if not db_connected or db_stats["total_chunks"] == 0:
+        st.warning(
+            "⚠️ **No research papers currently indexed in ChromaDB.**\n\n"
+            "Please navigate to **📤 Upload Research Papers** to upload and vectorize your PDFs first."
+        )
+    else:
+        # Paper selection
+        paper_options = [
+            f"{d['paper_title']} ({d['document_id']})" for d in db_stats["documents"]
+        ]
+
+        col_s1, col_s2 = st.columns([2, 1])
+        with col_s1:
+            selected_paper = st.selectbox(
+                "Select research paper to summarize:",
+                options=paper_options,
+                help="Choose one of the indexed papers in ChromaDB.",
+            )
+            target_doc_id = selected_paper.split("(")[-1].rstrip(")")
+            target_paper_title = selected_paper.rsplit(" (", 1)[0]
+
+        with col_s2:
+            summary_mode = st.selectbox(
+                "Summarization Strategy:",
+                options=[
+                    "🚀 Fast Comprehensive (Single LLM Call)",
+                    "🔬 Deep Multi-Pass (Per-Dimension Calls)",
+                ],
+                help="Fast Comprehensive generates the complete 8-dimension summary in a single optimized prompt. Deep Multi-Pass runs individual targeted calls per dimension.",
+            )
+            mode_param = "comprehensive" if "Fast" in summary_mode else "per_dimension"
+
+        # Dimensions selection accordion
+        with st.expander("⚙️ Select Canonical Dimensions to Include", expanded=False):
+            st.caption("All 8 dimensions are selected by default as standard academic literature review practice:")
+            selected_dims = st.multiselect(
+                "Dimensions:",
+                options=DIMENSION_TITLES,
+                default=DIMENSION_TITLES,
+                help="Deselect any dimension you wish to omit.",
+            )
+
+        # Trigger button
+        gen_summary_btn = st.button("📑 Generate 8-Dimension Summary", type="primary", use_container_width=True)
+
+        if gen_summary_btn:
+            if not llm_info["configured"]:
+                st.error(
+                    f"❌ Cannot summarize: {llm_info['provider'].upper()} API key is not configured in `.env`."
+                )
+            elif not selected_dims:
+                st.warning("⚠️ Please select at least one dimension to summarize.")
+            else:
+                try:
+                    with st.spinner(
+                        f"Extracting evidence & synthesizing 8 canonical dimensions using {llm_info['provider'].upper()} ({llm_info['model']})..."
+                    ):
+                        retriever = Retriever(vector_store=vector_store, embedding_service=EmbeddingService())
+                        summarizer = PaperSummarizer(retriever=retriever, llm_service=llm_service)
+                        summary_res = summarizer.summarize_paper(
+                            document_id=target_doc_id,
+                            paper_title=target_paper_title,
+                            dimensions=selected_dims,
+                            mode=mode_param,
+                        )
+                        st.session_state.last_paper_summary = summary_res
+                except APIKeyMissingError as exc:
+                    st.error(f"❌ API Key Error: {exc}")
+                except (SummarizationError, RetrievalError, LLMError) as exc:
+                    st.error(f"❌ Summarization Error: {exc}")
+                except Exception as exc:
+                    st.error(f"❌ Unexpected Error: {exc}")
+
+        # Display Summary Results
+        if st.session_state.last_paper_summary:
+            s_res = st.session_state.last_paper_summary
+
+            st.markdown("---")
+            st.markdown(f"## 📑 Academic Synthesis: *{s_res['paper_title']}*")
+            st.caption(f"Document ID: `{s_res['document_id']}` | Generated with: `{s_res['provider']} ({s_res['model']})`")
+
+            # 1. Executive Overall Summary Card
+            st.markdown("### 🏛️ Executive Overall Summary")
+            st.markdown(
+                f"""
+                <div class="answer-card">
+                    <div style="font-size:1.05rem; line-height:1.75; color:#f8fafc; white-space:pre-wrap;">{s_res['overall_summary']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # 2. Canonical 8 Academic Dimensions
+            st.markdown("### 📐 Structured Analysis Across 8 Dimensions")
+
+            dimension_icons = {
+                "Research Problem and Objective": "🎯",
+                "Proposed Methodology": "🛠️",
+                "Models and Algorithms": "📐",
+                "Dataset Description": "📊",
+                "Experimental Setup and Results": "🧪",
+                "Key Findings and Contributions": "🏆",
+                "Limitations": "⚠️",
+                "Future Scope": "🔮",
+            }
+
+            dims_dict = s_res.get("dimensions", {})
+            for dim_title, dim_data in dims_dict.items():
+                icon = dimension_icons.get(dim_title, "📌")
+                content = dim_data.get("content", "").strip()
+                is_missing = "Not explicitly stated" in content
+
+                with st.expander(f"{icon} {dim_title}", expanded=True):
+                    if is_missing:
+                        st.markdown(
+                            f"""
+                            <div style="background-color:#1e293b; border-left:4px solid #f59e0b; padding:12px; border-radius:6px; color:#fbbf24;">
+                                ℹ️ <b>Zero Fabrication Safeguard:</b> {content}
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        st.markdown(
+                            f"""
+                            <div class="chunk-box" style="border-left: 4px solid #38ef7d;">
+                                <div style="font-size:0.95rem; color:#f1f5f9; line-height:1.7; white-space:pre-wrap;">{content}</div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+            # 3. Source Citations
+            st.markdown("---")
+            st.markdown("### 📌 Verified Source Citations")
+            citations = s_res.get("citations", [])
+            if not citations:
+                st.info("No supporting citations were found in the uploaded documents for this paper.")
+            else:
+                col_c1, col_c2 = st.columns([3, 2])
+                with col_c1:
+                    for idx, cite in enumerate(citations, start=1):
+                        rel_pct = cite["similarity_score"] * 100
+                        st.markdown(
+                            f"""
+                            <div class="citation-card">
+                                <div>
+                                    <span style="font-weight:700; color:#60a5fa;">[{idx}] {cite['paper_title']}</span>
+                                    <span style="color:#94a3b8; margin-left:8px;">Page {cite['page_number']}</span>
+                                </div>
+                                <span class="score-badge">{rel_pct:.1f}% Relevance</span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                with col_c2:
+                    st.markdown("**Citation Markdown (Copyable):**")
+                    st.code(s_res.get("citations_markdown", ""), language="markdown")
+
+            # 4. Download / Export Summary as Markdown
+            # Build full markdown export
+            export_lines = [
+                f"# Research Paper Summary: {s_res['paper_title']}",
+                f"**Document ID:** `{s_res['document_id']}`",
+                f"**Generated By:** AI Research Paper Intelligence Platform ({s_res['provider']}/{s_res['model']})",
+                "",
+                "## Executive Overall Summary",
+                s_res["overall_summary"],
+                "",
+                "## 8 Structured Academic Dimensions",
+            ]
+            for dim_title, dim_data in dims_dict.items():
+                export_lines.append(f"### {dim_title}")
+                export_lines.append(dim_data.get("content", ""))
+                export_lines.append("")
+            export_lines.append("## Verified Source Citations")
+            export_lines.append(s_res.get("citations_markdown", ""))
+            full_markdown = "\n".join(export_lines)
+
+            st.download_button(
+                label="📥 Download Full Summary Report (.md)",
+                data=full_markdown,
+                file_name=f"{s_res['paper_title'].replace(' ', '_')}_summary.md",
+                mime="text/markdown",
+                use_container_width=True,
+            )
+
+        # Educational Architecture Explainer
+        st.markdown("---")
+        with st.expander("ℹ️ How the 8-Dimension Summarization Engine Works (Phase 8 Architecture)", expanded=False):
+            st.markdown(
+                """
+                ### 🔬 Multi-Dimensional Academic Summarization Architecture
+                1. **Canonical Ontology:** Scientific papers consistently exhibit 8 structural pillars: Problem, Methodology, Models/Algorithms, Datasets, Results, Contributions, Limitations, and Future Scope.
+                2. **Targeted Semantic Extraction:** Instead of passing the entire PDF text (which suffers from the *Lost-in-the-Middle* problem and token limits), our engine targets retrieval queries mapped specifically to each dimension.
+                3. **Strict Grounding:** The LLM is directed to extract statements supported exclusively by retrieved text, preserving in-text citations e.g. `[Paper Title, Page X]`.
+                4. **Zero Fabrication Policy:** When authors omit limitations or future work, the summarizer outputs: *"Not explicitly stated in the retrieved passages of this paper"* rather than hallucinating generic assumptions.
+                5. **Export Ready:** Full summaries are structured in GitHub-flavored Markdown for immediate inclusion in literature review chapters or research documentation.
+                """
+            )
 
 elif navigation_choice == "⚖️ Compare Papers":
     st.header("⚖️ Multi-Paper Comparative Matrix")
