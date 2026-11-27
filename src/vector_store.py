@@ -301,6 +301,16 @@ class VectorStore:
             "documents": list(doc_summary.values()),
         }
 
+    def get_all_documents(self) -> List[Dict[str, Any]]:
+        """
+        Retrieve catalog of all uniquely indexed documents and their summary metadata.
+
+        Returns:
+            List[Dict[str, Any]]: List of document summaries with document_id, paper_title, chunk_count.
+        """
+        stats = self.get_collection_stats()
+        return stats.get("documents", [])
+
     def delete_document(self, document_id: str) -> int:
         """
         Deletes all chunks belonging to a specific document ID.

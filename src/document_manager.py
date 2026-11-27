@@ -120,11 +120,11 @@ class DocumentManager:
         embeddings = self.embedding_service.generate_batch_embeddings(texts_to_embed)
 
         # Step 5: Store in ChromaDB
-        self.vector_store.add_chunks(
-            document_id=doc_id,
-            chunks=chunks,
-            embeddings=embeddings,
-        )
+        for chunk, emb in zip(chunks, embeddings):
+            chunk["embedding"] = emb
+            chunk["document_id"] = doc_id
+            chunk["paper_title"] = filename
+        self.vector_store.add_chunks(chunks)
 
         report("Your research paper is ready!", 1.0)
 
@@ -142,9 +142,8 @@ class DocumentManager:
         """Completely remove a paper from ChromaDB and local disk."""
         db_deleted = self.vector_store.delete_document(doc_id)
         file_deleted = self.processor.delete_upload(doc_id)
-        return db_deleted or file_deleted
+        return bool(db_deleted or file_deleted)
 
     def get_indexed_papers(self) -> List[Dict[str, Any]]:
         """Return the catalog of currently indexed research papers."""
-        documents = self.vector_store.get_all_documents()
-        return documents
+        return self.vector_store.get_all_documents()

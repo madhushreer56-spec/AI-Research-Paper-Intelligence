@@ -254,10 +254,24 @@ research_tools: ResearchToolsEngine = services["research_tools"]
 llm_service: LLMService = services["llm_service"]
 
 # -----------------------------------------------------------------------------
-# 3. Session State Management
+# 3. Session State & Document Registry Management
 # -----------------------------------------------------------------------------
+def sync_document_registry() -> Dict[str, Dict[str, Any]]:
+    """
+    Establish one reliable source of truth for all successfully processed documents.
+    Synchronizes in-memory st.session_state.document_registry with ChromaDB persistent state.
+    """
+    try:
+        papers = doc_manager.get_indexed_papers()
+    except Exception:
+        papers = []
+
+    registry = {p["document_id"]: p for p in papers if p.get("document_id")}
+    st.session_state.document_registry = registry
+    return registry
+
+
 if "conversation_id" not in st.session_state:
-    # Load recent conversation or create a new one
     recent_convs = conv_store.list_conversations()
     if recent_convs:
         st.session_state.conversation_id = recent_convs[0]["id"]
@@ -270,19 +284,12 @@ if "active_tool" not in st.session_state:
 if "suggested_prompt" not in st.session_state:
     st.session_state.suggested_prompt = None
 
-if "confirm_delete_doc" not in st.session_state:
-    st.session_state.confirm_delete_doc = None
+if "document_registry" not in st.session_state:
+    st.session_state.document_registry = {}
 
-if "confirm_delete_conv" not in st.session_state:
-    st.session_state.confirm_delete_conv = None
-
-# Query currently indexed papers
-try:
-    indexed_papers = doc_manager.get_indexed_papers()
-except Exception:
-    indexed_papers = []
-
-total_indexed_papers = len(indexed_papers)
+# Single source of truth for indexed papers
+document_registry = sync_document_registry()
+total_indexed_papers = len(document_registry)
 
 # -----------------------------------------------------------------------------
 # 4. Left Sidebar (Branding, Chats, Papers, Insights, Settings)
@@ -350,15 +357,14 @@ with st.sidebar:
     # My Research Papers Section
     st.markdown(f"##### 📚 My Research Papers ({total_indexed_papers})")
 
-    if indexed_papers:
-        for paper in indexed_papers:
+    if document_registry:
+        for p_id, paper in list(document_registry.items()):
             p_title = paper.get("paper_title", "Untitled Paper")
-            p_id = paper.get("document_id", "")
             col_doc1, col_doc2 = st.columns([4, 1])
             with col_doc1:
                 st.markdown(
                     f"""
-                    <div style="font-size:0.83rem; font-weight:500; color:#e2e8f0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                    <div style="font-size:0.83rem; font-weight:500; color:#e2e8f0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="{p_title}">
                         📄 {p_title}
                     </div>
                     <div style="font-size:0.72rem; color:#4ade80;">● Ready for AI</div>
@@ -368,6 +374,8 @@ with st.sidebar:
             with col_doc2:
                 if st.button("✕", key=f"del_paper_{p_id}", help=f"Remove '{p_title}' from library"):
                     doc_manager.delete_paper(p_id)
+                    st.session_state.document_registry.pop(p_id, None)
+                    sync_document_registry()
                     st.toast(f"Removed '{p_title}' from research library.")
                     st.rerun()
     else:
@@ -430,7 +438,6 @@ st.markdown("---")
 # -----------------------------------------------------------------------------
 # 6. Automatic PDF Upload & Document Processing Flow
 # -----------------------------------------------------------------------------
-# Allow uploading PDF research papers directly in the workspace
 with st.expander("📎 Attach / Upload Research Papers (PDF)", expanded=(total_indexed_papers == 0)):
     uploaded_pdfs = st.file_uploader(
         "Drop research papers here to automatically analyze and index",
@@ -440,7 +447,13 @@ with st.expander("📎 Attach / Upload Research Papers (PDF)", expanded=(total_i
     )
 
     if uploaded_pdfs:
-        if st.button("⚡ Process & Index Documents", type="primary"):
+        col_up1, col_up2 = st.columns([3, 1])
+        with col_up1:
+            st.info(f"📂 {len(uploaded_pdfs)} PDF file(s) selected. Click 'Process & Index Documents' to analyze and add to your library.")
+        with col_up2:
+            process_btn = st.button("⚡ Process & Index Documents", type="primary", use_container_width=True)
+
+        if process_btn:
             progress_bar = st.progress(0.0)
             status_text = st.empty()
 
@@ -458,6 +471,7 @@ with st.expander("📎 Attach / Upload Research Papers (PDF)", expanded=(total_i
                         file_bytes=file_bytes,
                         progress_callback=update_progress,
                     )
+                    st.session_state.document_registry[res["document_id"]] = res
                     st.success(f"✅ '{filename}' is ready! Indexed {res['total_chunks']} passages across {res['total_pages']} pages.")
                 except ScannedPDFError as exc:
                     st.warning(f"⚠️ {str(exc)}")
@@ -474,6 +488,7 @@ with st.expander("📎 Attach / Upload Research Papers (PDF)", expanded=(total_i
 
             progress_bar.empty()
             status_text.empty()
+            sync_document_registry()
             st.rerun()
 
 # -----------------------------------------------------------------------------
@@ -624,7 +639,7 @@ elif selected_tool == "📑 Summarize":
     if total_indexed_papers == 0:
         st.info("Please upload a research paper to generate structured summaries.")
     else:
-        doc_options = {p["document_id"]: p["paper_title"] for p in indexed_papers}
+        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
         selected_doc_id = st.selectbox(
             "Select Paper to Summarize",
             options=list(doc_options.keys()),
@@ -634,8 +649,11 @@ elif selected_tool == "📑 Summarize":
         if st.button("Generate Structured Summary", type="primary"):
             with st.spinner("Extracting multi-dimensional scientific summary..."):
                 try:
-                    summary_result = summarizer.summarize_paper(selected_doc_id)
-                    paper_title = summary_result.get("paper_title", "Research Paper")
+                    summary_result = summarizer.summarize_paper(
+                        document_id=selected_doc_id,
+                        paper_title=doc_options.get(selected_doc_id),
+                    )
+                    paper_title = summary_result.get("paper_title", doc_options.get(selected_doc_id, "Research Paper"))
 
                     # Display Overall Executive Summary
                     st.markdown("### 🎯 Executive Summary")
@@ -698,11 +716,11 @@ elif selected_tool == "⚖️ Compare Papers":
     if total_indexed_papers < 2:
         st.warning(f"⚠️ Comparison requires at least 2 indexed research papers. Currently available: {total_indexed_papers}. Please upload additional papers.")
     else:
-        doc_options = {p["document_id"]: p["paper_title"] for p in indexed_papers}
+        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
         selected_docs = st.multiselect(
             "Select Papers to Compare (minimum 2)",
             options=list(doc_options.keys()),
-            default=list(doc_options.keys())[:3],
+            default=list(doc_options.keys())[:min(3, len(doc_options))],
             format_func=lambda x: doc_options.get(x, x),
         )
 
@@ -762,7 +780,7 @@ elif selected_tool == "🔍 Research Gaps":
     if total_indexed_papers == 0:
         st.info("Upload research papers to identify research gaps.")
     else:
-        doc_options = {p["document_id"]: p["paper_title"] for p in indexed_papers}
+        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
         selected_doc_ids = st.multiselect(
             "Select Papers for Gap Analysis",
             options=list(doc_options.keys()),
@@ -813,7 +831,7 @@ elif selected_tool == "📖 Literature Review":
     if total_indexed_papers == 0:
         st.info("Upload research papers to generate literature reviews.")
     else:
-        doc_options = {p["document_id"]: p["paper_title"] for p in indexed_papers}
+        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
         review_doc_ids = st.multiselect(
             "Select Papers for Literature Review",
             options=list(doc_options.keys()),
@@ -886,7 +904,7 @@ elif selected_tool == "🔬 Explain Methodology":
     if total_indexed_papers == 0:
         st.info("Upload research papers to explore methodologies.")
     else:
-        doc_options = {p["document_id"]: p["paper_title"] for p in indexed_papers}
+        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
         target_doc_id = st.selectbox(
             "Select Paper to Analyze",
             options=list(doc_options.keys()),
@@ -950,7 +968,7 @@ elif selected_tool == "🎯 Research Quiz":
         st.info("Upload research papers to generate comprehension quizzes.")
     else:
         doc_options = {"all": "All Uploaded Research Papers"}
-        doc_options.update({p["document_id"]: p["paper_title"] for p in indexed_papers})
+        doc_options.update({p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()})
 
         quiz_target = st.selectbox(
             "Select Target Paper(s)",
@@ -983,3 +1001,4 @@ elif selected_tool == "🎯 Research Quiz":
 
                 except Exception as exc:
                     st.error(f"Quiz generation error: {str(exc)}")
+
