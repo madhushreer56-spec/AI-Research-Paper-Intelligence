@@ -35,3 +35,10 @@ htmlcov/
 .idea/
 *.DS_Store
 Thumbs.db
+
+# Log files
+*.log
+
+# Sentence Transformers model cache (downloaded locally on first run)
+models/
+.cache/
