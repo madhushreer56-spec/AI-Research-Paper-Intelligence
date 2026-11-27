@@ -1,0 +1,276 @@
+"""
+Conversation and Insights Persistence Store.
+
+Provides persistent SQLite-backed storage for ResearchMate AI conversations,
+chat messages, citations, and saved research insights.
+"""
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from config.settings import CONVERSATION_DB_PATH
+
+
+class ConversationStore:
+    """Manages persistent SQLite storage for conversations and research insights."""
+
+    def __init__(self, db_path: Optional[Path] = None):
+        """Initialize the store and establish the SQLite schema."""
+        self.db_path = Path(db_path) if db_path else CONVERSATION_DB_PATH
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        """Create a connection with foreign keys enabled and row factory."""
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        """Create necessary tables if they do not exist."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    citations TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                )
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS saved_insights (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    insight_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    doc_ids TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)"
+            )
+            conn.commit()
+
+    # -------------------------------------------------------------------------
+    # Conversation Operations
+    # -------------------------------------------------------------------------
+
+    def create_conversation(
+        self, title: str = "New Research Chat", conversation_id: Optional[str] = None
+    ) -> str:
+        """Create a new conversation session."""
+        conv_id = conversation_id or f"conv_{uuid.uuid4().hex[:12]}"
+        now = datetime.utcnow().isoformat()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO conversations (id, title, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (conv_id, title.strip() or "New Research Chat", now, now),
+            )
+            conn.commit()
+        return conv_id
+
+    def list_conversations(self) -> List[Dict[str, Any]]:
+        """List all conversations ordered by last updated descending."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, title, created_at, updated_at
+                FROM conversations
+                ORDER BY updated_at DESC
+                """
+            )
+            rows = cursor.fetchall()
+            return [dict(r) for r in rows]
+
+    def get_conversation(self, conversation_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a specific conversation record."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?",
+                (conversation_id,),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def rename_conversation(self, conversation_id: str, new_title: str) -> bool:
+        """Rename an existing conversation."""
+        now = datetime.utcnow().isoformat()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE conversations
+                SET title = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (new_title.strip(), now, conversation_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def delete_conversation(self, conversation_id: str) -> bool:
+        """Delete a conversation and all its associated messages."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    # -------------------------------------------------------------------------
+    # Message Operations
+    # -------------------------------------------------------------------------
+
+    def add_message(
+        self,
+        conversation_id: str,
+        role: str,
+        content: str,
+        citations: Optional[List[Dict[str, Any]]] = None,
+        message_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Append a message to a conversation and update conversation timestamp."""
+        msg_id = message_id or f"msg_{uuid.uuid4().hex[:12]}"
+        now = datetime.utcnow().isoformat()
+        citations_json = json.dumps(citations or [])
+
+        # Auto-create conversation if it does not exist
+        if not self.get_conversation(conversation_id):
+            # Derive title from first user query
+            title = content[:35] + ("..." if len(content) > 35 else "")
+            self.create_conversation(title=title, conversation_id=conversation_id)
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO messages (id, conversation_id, role, content, citations, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (msg_id, conversation_id, role, content, citations_json, now),
+            )
+            cursor.execute(
+                """
+                UPDATE conversations
+                SET updated_at = ?
+                WHERE id = ?
+                """,
+                (now, conversation_id),
+            )
+            conn.commit()
+
+        return {
+            "id": msg_id,
+            "conversation_id": conversation_id,
+            "role": role,
+            "content": content,
+            "citations": citations or [],
+            "created_at": now,
+        }
+
+    def get_messages(self, conversation_id: str) -> List[Dict[str, Any]]:
+        """Retrieve all messages for a conversation ordered chronologically."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, conversation_id, role, content, citations, created_at
+                FROM messages
+                WHERE conversation_id = ?
+                ORDER BY created_at ASC
+                """,
+                (conversation_id,),
+            )
+            rows = cursor.fetchall()
+            messages = []
+            for r in rows:
+                item = dict(r)
+                try:
+                    item["citations"] = json.loads(item["citations"] or "[]")
+                except Exception:
+                    item["citations"] = []
+                messages.append(item)
+            return messages
+
+    # -------------------------------------------------------------------------
+    # Saved Insights Operations
+    # -------------------------------------------------------------------------
+
+    def save_insight(
+        self,
+        title: str,
+        insight_type: str,
+        content: str,
+        doc_ids: Optional[List[str]] = None,
+    ) -> str:
+        """Save an analysis output (summary, review, comparison, etc.) for quick reference."""
+        insight_id = f"ins_{uuid.uuid4().hex[:12]}"
+        now = datetime.utcnow().isoformat()
+        doc_ids_str = ",".join(doc_ids or [])
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO saved_insights (id, title, insight_type, content, doc_ids, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (insight_id, title.strip(), insight_type, content, doc_ids_str, now),
+            )
+            conn.commit()
+        return insight_id
+
+    def list_insights(self) -> List[Dict[str, Any]]:
+        """List all saved insights ordered newest first."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, title, insight_type, content, doc_ids, created_at
+                FROM saved_insights
+                ORDER BY created_at DESC
+                """
+            )
+            rows = cursor.fetchall()
+            insights = []
+            for r in rows:
+                item = dict(r)
+                item["doc_ids"] = [d for d in (item["doc_ids"] or "").split(",") if d]
+                insights.append(item)
+            return insights
+
+    def delete_insight(self, insight_id: str) -> bool:
+        """Delete a saved insight."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM saved_insights WHERE id = ?", (insight_id,))
+            conn.commit()
+            return cursor.rowcount > 0

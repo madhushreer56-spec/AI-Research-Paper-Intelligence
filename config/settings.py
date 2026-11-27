@@ -19,11 +19,13 @@ load_dotenv(ROOT_DIR / ".env")
 UPLOAD_DIR = ROOT_DIR / os.getenv("UPLOAD_DIR", "data/uploaded_papers")
 PROCESSED_DIR = ROOT_DIR / os.getenv("PROCESSED_DIR", "data/processed")
 CHROMA_DIR = ROOT_DIR / os.getenv("CHROMA_DIR", "database/chroma_db")
+CONVERSATION_DB_PATH = ROOT_DIR / os.getenv("CONVERSATION_DB_PATH", "database/conversations.db")
 
 # Ensure required directories exist
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_DIR.mkdir(parents=True, exist_ok=True)
+CONVERSATION_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 # ---------------------------------------------------------
 # Embedding & Vector Database Settings

@@ -1,6 +1,7 @@
-# AI Research Paper Intelligence Platform
+# ResearchMate AI
+### Your Personal AI-Powered Research Assistant
 
-> An end-to-end, placement-ready AI platform for extracting, vectorizing, analyzing, summarizing, and comparing scientific research papers using **Retrieval-Augmented Generation (RAG)** — built entirely from first principles without black-box frameworks.
+> An end-to-end, production-grade conversational AI platform for interacting with academic literature through natural language, automatic PDF ingestion, verifiable in-text page citations, structured 8-dimension summarization, multi-paper comparative analysis, research gap discovery, formal literature review generation, and interactive comprehension quizzes. Built from first principles with zero black-box orchestration frameworks.
 
 ---
 

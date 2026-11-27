@@ -12,8 +12,12 @@ __pycache__/
 # Environment Variables
 .env
 
-# Local ChromaDB Vector Store
+# Local ChromaDB Vector Store & SQLite Databases
 database/chroma_db/
+database/*.db
+database/*.sqlite
+database/*.sqlite3
+!database/.gitkeep
 .chroma/
 
 # User Data and Processed Artifacts
