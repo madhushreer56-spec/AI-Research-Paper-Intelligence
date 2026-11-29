@@ -155,6 +155,15 @@ class EmbeddingService:
 
         return embeddings
 
+    def generate_batch_embeddings(
+        self,
+        texts: List[str],
+        batch_size: int = 32,
+        normalize: bool = True,
+    ) -> np.ndarray:
+        """Alias for generate_embeddings to support batch vectorization."""
+        return self.generate_embeddings(texts=texts, batch_size=batch_size, normalize=normalize)
+
     def embed_query(self, query: str, normalize: bool = True) -> List[float]:
         """
         Vectorize a single user question or query string.

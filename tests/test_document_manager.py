@@ -41,7 +41,9 @@ def test_ingest_pdf_success(mock_dependencies):
         {"chunk_id": "c1", "text": "Sample chunk 1", "page_number": 1}
     ]
 
-    embedder.generate_batch_embeddings.return_value = [[0.1] * 384]
+    embedder.embed_chunks.side_effect = lambda chunks: [
+        {**c, "embedding": [0.1] * 384, "document_id": "doc_test_123"} for c in chunks
+    ]
 
     manager = DocumentManager(
         pdf_processor=processor,
@@ -103,9 +105,8 @@ def test_multiple_document_registration(mock_dependencies):
         [{"chunk_id": "c2_1", "text": "Chunk 2", "page_number": 1}],
     ]
 
-    embedder.generate_batch_embeddings.side_effect = [
-        [[0.2] * 384],
-        [[0.3] * 384],
+    embedder.embed_chunks.side_effect = lambda chunks: [
+        {**c, "embedding": [0.2] * 384} for c in chunks
     ]
 
     manager = DocumentManager(

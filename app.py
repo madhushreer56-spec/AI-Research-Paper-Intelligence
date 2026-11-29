@@ -1,9 +1,9 @@
 """
 ResearchMate AI: Your Personal AI-Powered Research Assistant.
 
-A polished, conversational Generative AI platform for academic research analysis,
-document question answering, structured summarization, comparative analysis,
-and literature synthesis.
+A modern, production-grade conversational AI platform for scientific research analysis.
+Features automatic background document ingestion, zero manual technical buttons,
+persistent conversations, verifiable page citations, and specialized research synthesis.
 """
 
 from datetime import datetime
@@ -48,7 +48,7 @@ from src.summarizer import (
 from utils.citations import format_citations_markdown
 
 # -----------------------------------------------------------------------------
-# 1. Page Configuration & Styling
+# 1. Page Configuration & Custom Styling
 # -----------------------------------------------------------------------------
 st.set_page_config(
     page_title="ResearchMate AI — Your Personal AI-Powered Research Assistant",
@@ -60,20 +60,19 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    /* Global Styles */
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
     
     html, body, [class*="css"] {
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     }
     
-    /* Sleek SaaS Chat Layout */
+    /* SaaS Dark Theme */
     .stApp {
         background-color: #0f172a;
         color: #f8fafc;
     }
     
-    /* Sidebar Styling */
+    /* Sidebar */
     section[data-testid="stSidebar"] {
         background-color: #0b1120;
         border-right: 1px solid #1e293b;
@@ -81,7 +80,7 @@ st.markdown(
     
     /* Branding */
     .brand-title {
-        font-size: 1.4rem;
+        font-size: 1.35rem;
         font-weight: 700;
         color: #38bdf8;
         display: flex;
@@ -95,75 +94,42 @@ st.markdown(
         margin-bottom: 20px;
     }
     
-    /* Action & Chat Buttons */
-    .new-chat-btn {
-        background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
-        color: white !important;
-        border-radius: 8px;
-        padding: 8px 16px;
-        font-weight: 600;
-        text-align: center;
-        width: 100%;
-        display: block;
-        margin-bottom: 15px;
-        text-decoration: none;
-        border: none;
-    }
-    
-    /* Prompt Suggestion Cards */
-    .prompt-card {
+    /* Attachment Chip */
+    .paper-chip {
+        display: inline-flex;
+        align-items: center;
         background-color: #1e293b;
         border: 1px solid #334155;
-        border-radius: 12px;
-        padding: 16px;
-        margin-bottom: 12px;
-        transition: all 0.2s ease-in-out;
-        cursor: pointer;
+        border-radius: 8px;
+        padding: 6px 12px;
+        margin-right: 8px;
+        margin-bottom: 8px;
+        font-size: 0.85rem;
+        color: #e2e8f0;
     }
-    .prompt-card:hover {
+    .paper-chip-ready {
+        color: #4ade80;
+        font-size: 0.72rem;
+        font-weight: 600;
+        margin-left: 8px;
+    }
+    
+    /* Action Card */
+    .action-card {
+        background-color: #1e293b;
+        border: 1px solid #334155;
+        border-radius: 10px;
+        padding: 12px 14px;
+        text-align: center;
+        transition: all 0.2s ease-in-out;
+    }
+    .action-card:hover {
         border-color: #38bdf8;
         background-color: #243247;
-        transform: translateY(-2px);
-    }
-    .prompt-card-title {
-        font-weight: 600;
-        color: #e2e8f0;
-        font-size: 0.95rem;
-        margin-bottom: 4px;
-    }
-    .prompt-card-desc {
-        color: #94a3b8;
-        font-size: 0.82rem;
     }
     
-    /* Message Containers */
-    .user-msg-box {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 14px 14px 2px 14px;
-        padding: 14px 18px;
-        margin-bottom: 12px;
-        max-width: 85%;
-        margin-left: auto;
-        color: #f1f5f9;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.2);
-    }
-    
-    .assistant-msg-box {
-        background-color: #131c31;
-        border: 1px solid #1e3a5f;
-        border-left: 4px solid #38bdf8;
-        border-radius: 14px 14px 14px 2px;
-        padding: 18px 22px;
-        margin-bottom: 16px;
-        max-width: 95%;
-        margin-right: auto;
-        color: #e2e8f0;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.25);
-    }
-    
-    /* Citation Badge */
-    .citation-badge {
+    /* Citation Pill */
+    .citation-pill {
         display: inline-block;
         background-color: #0c4a6e;
         color: #7dd3fc;
@@ -175,43 +141,6 @@ st.markdown(
         margin-top: 4px;
         border: 1px solid #0284c7;
     }
-    
-    /* Document item in sidebar */
-    .doc-pill {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin-bottom: 8px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-    
-    .doc-title {
-        font-size: 0.85rem;
-        font-weight: 500;
-        color: #e2e8f0;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: 170px;
-    }
-    
-    .status-ready {
-        color: #4ade80;
-        font-size: 0.75rem;
-        font-weight: 600;
-    }
-    
-    /* Tool Navigation Pills */
-    .tool-bar {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 12px;
-        padding: 8px 12px;
-        margin-bottom: 20px;
-    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -222,7 +151,7 @@ st.markdown(
 # -----------------------------------------------------------------------------
 @st.cache_resource
 def get_services():
-    """Initialize and cache application backend services."""
+    """Initialize and cache core backend services."""
     conv_store = ConversationStore()
     doc_manager = DocumentManager()
     rag_pipeline = RAGPipeline()
@@ -254,7 +183,7 @@ research_tools: ResearchToolsEngine = services["research_tools"]
 llm_service: LLMService = services["llm_service"]
 
 # -----------------------------------------------------------------------------
-# 3. Session State & Document Registry Management
+# 3. Synchronized Document Registry (Single Source of Truth)
 # -----------------------------------------------------------------------------
 def sync_document_registry() -> Dict[str, Dict[str, Any]]:
     """
@@ -271,6 +200,13 @@ def sync_document_registry() -> Dict[str, Dict[str, Any]]:
     return registry
 
 
+if "document_registry" not in st.session_state:
+    st.session_state.document_registry = {}
+
+document_registry = sync_document_registry()
+total_indexed_papers = len(document_registry)
+
+# Session state initialization
 if "conversation_id" not in st.session_state:
     recent_convs = conv_store.list_conversations()
     if recent_convs:
@@ -278,21 +214,11 @@ if "conversation_id" not in st.session_state:
     else:
         st.session_state.conversation_id = conv_store.create_conversation(title="Research Chat")
 
-if "active_tool" not in st.session_state:
-    st.session_state.active_tool = "💬 Ask AI"
-
-if "suggested_prompt" not in st.session_state:
-    st.session_state.suggested_prompt = None
-
-if "document_registry" not in st.session_state:
-    st.session_state.document_registry = {}
-
-# Single source of truth for indexed papers
-document_registry = sync_document_registry()
-total_indexed_papers = len(document_registry)
+if "active_query_action" not in st.session_state:
+    st.session_state.active_query_action = None
 
 # -----------------------------------------------------------------------------
-# 4. Left Sidebar (Branding, Chats, Papers, Insights, Settings)
+# 4. Left Sidebar (Branding, Chats, Uploaded Papers, Settings)
 # -----------------------------------------------------------------------------
 with st.sidebar:
     st.markdown('<div class="brand-title">🎓 ResearchMate AI</div>', unsafe_allow_html=True)
@@ -301,12 +227,11 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
-    # + New Chat Button
+    # ➕ New Research Chat
     if st.button("➕ New Research Chat", use_container_width=True, type="primary"):
         new_id = conv_store.create_conversation(title="New Research Chat")
         st.session_state.conversation_id = new_id
-        st.session_state.active_tool = "💬 Ask AI"
-        st.session_state.suggested_prompt = None
+        st.session_state.active_query_action = None
         st.rerun()
 
     st.markdown("---")
@@ -334,7 +259,7 @@ with st.sidebar:
             st.session_state.conversation_id = selected_conv_id
             st.rerun()
 
-        # Rename & Delete Conversation controls in an expander
+        # Rename & Delete Conversation
         with st.expander("⚙️ Manage Active Chat", expanded=False):
             active_conv = conv_store.get_conversation(st.session_state.conversation_id)
             curr_title = active_conv["title"] if active_conv else "Research Chat"
@@ -354,8 +279,8 @@ with st.sidebar:
 
     st.markdown("---")
 
-    # My Research Papers Section
-    st.markdown(f"##### 📚 My Research Papers ({total_indexed_papers})")
+    # Uploaded Research Papers Section
+    st.markdown(f"##### 📚 Uploaded Research Papers ({total_indexed_papers})")
 
     if document_registry:
         for p_id, paper in list(document_registry.items()):
@@ -372,633 +297,325 @@ with st.sidebar:
                     unsafe_allow_html=True,
                 )
             with col_doc2:
-                if st.button("✕", key=f"del_paper_{p_id}", help=f"Remove '{p_title}' from library"):
+                if st.button("✕", key=f"del_sidebar_{p_id}", help=f"Remove '{p_title}' from library"):
                     doc_manager.delete_paper(p_id)
                     st.session_state.document_registry.pop(p_id, None)
                     sync_document_registry()
-                    st.toast(f"Removed '{p_title}' from research library.")
+                    st.toast(f"Removed '{p_title}' from library.")
                     st.rerun()
     else:
-        st.info("No research papers in library. Attach a PDF to begin!")
+        st.info("No research papers uploaded yet. Drag & drop a PDF in the chat to begin!")
 
     st.markdown("---")
 
-    # Saved Insights Section
-    with st.expander("💡 Saved Research Insights", expanded=False):
-        insights_list = conv_store.list_insights()
-        if insights_list:
-            for ins in insights_list:
-                st.markdown(f"**{ins['title']}** ({ins['insight_type'].capitalize()})")
-                st.caption(f"Saved: {ins['created_at'][:10]}")
-                with st.popover("View"):
-                    st.markdown(ins["content"])
-                if st.button("Delete", key=f"del_ins_{ins['id']}"):
-                    conv_store.delete_insight(ins["id"])
-                    st.rerun()
-                st.markdown("---")
-        else:
-            st.caption("No saved research insights yet. Generate a summary, comparison, or review to save insights.")
-
-    st.markdown("---")
-
-    # Settings & Grounding Info
+    # Settings & Grounding Telemetry
     with st.expander("⚙️ System Status", expanded=False):
         provider_info = llm_service.get_provider_info()
         st.write(f"**AI Engine:** `{provider_info['provider'].upper()}`")
         st.write(f"**Model:** `{provider_info['model']}`")
         status_text = "🟢 Active" if provider_info["configured"] else "⚠️ API Key Missing"
         st.write(f"**Status:** {status_text}")
-        st.caption("Deterministic academic mode active (temperature=0.0). Answers are strictly grounded in uploaded papers.")
-
+        st.caption("Deterministic academic mode active (temperature=0.0). Answers strictly cite uploaded research papers.")
 
 # -----------------------------------------------------------------------------
-# 5. Smart Tool Selection Navigation Bar
+# 5. Main Chat Interface
 # -----------------------------------------------------------------------------
-tools_list = [
-    "💬 Ask AI",
-    "📑 Summarize",
-    "⚖️ Compare Papers",
-    "🔍 Research Gaps",
-    "📖 Literature Review",
-    "🔬 Explain Methodology",
-    "🎯 Research Quiz",
-]
+conv_id = st.session_state.conversation_id
+active_conv = conv_store.get_conversation(conv_id)
+chat_title = active_conv["title"] if active_conv else "Research Chat"
 
-selected_tool = st.radio(
-    "Research Tools",
-    options=tools_list,
-    index=tools_list.index(st.session_state.active_tool) if st.session_state.active_tool in tools_list else 0,
-    horizontal=True,
-    label_visibility="collapsed",
+st.markdown(f"### 💬 {chat_title}")
+
+# -----------------------------------------------------------------------------
+# 6. Automatic PDF Upload & Background Ingestion (No Buttons Required!)
+# -----------------------------------------------------------------------------
+uploaded_files = st.file_uploader(
+    "📎 Attach Research Papers (PDF) — Automatically analyzed and indexed",
+    type=["pdf"],
+    accept_multiple_files=True,
+    help="Upload research papers in PDF format. The backend automatically extracts, chunks, vectorizes, and indexes them without needing manual buttons.",
 )
-st.session_state.active_tool = selected_tool
+
+# Detect and process any newly uploaded PDFs automatically
+if uploaded_files:
+    indexed_titles = {doc.get("paper_title") for doc in document_registry.values()}
+    new_files = [f for f in uploaded_files if f.name not in indexed_titles]
+
+    if new_files:
+        status_box = st.empty()
+        progress_bar = st.progress(0.0)
+
+        for idx, f in enumerate(new_files):
+            filename = f.name
+            file_bytes = f.getvalue()
+
+            def update_progress(msg: str, val: float):
+                # Map friendly backend messages without technical jargon
+                user_msg = msg
+                if "chunk" in msg.lower() or "vector" in msg.lower() or "embed" in msg.lower():
+                    user_msg = "Preparing document for AI analysis..."
+                elif "processing" in msg.lower() or "extracting" in msg.lower():
+                    user_msg = "Reading research paper..."
+                status_box.info(f"⏳ **{filename}:** {user_msg}")
+                progress_bar.progress(val)
+
+            try:
+                res = doc_manager.ingest_pdf(
+                    filename=filename,
+                    file_bytes=file_bytes,
+                    progress_callback=update_progress,
+                )
+                st.session_state.document_registry[res["document_id"]] = res
+                st.toast(f"✅ '{filename}' is ready! You can now ask questions.")
+            except ScannedPDFError as exc:
+                st.warning(f"⚠️ {str(exc)}")
+            except EncryptedPDFError as exc:
+                st.error(f"🔒 {str(exc)}")
+            except InvalidPDFError as exc:
+                st.error(f"❌ Invalid PDF: {str(exc)}")
+            except CorruptedPDFError as exc:
+                st.error(f"❌ Corrupted file: {str(exc)}")
+            except EmptyPDFError as exc:
+                st.error(f"❌ Empty file: {str(exc)}")
+            except Exception as exc:
+                st.error(f"❌ Processing failed for '{filename}': {str(exc)}")
+
+        progress_bar.empty()
+        status_box.empty()
+        sync_document_registry()
+        st.rerun()
+
+# Display uploaded papers as small attachment chips
+if document_registry:
+    chips_html = '<div style="margin-bottom: 15px;">'
+    for p_id, p in document_registry.items():
+        title = p.get("paper_title", "Untitled")
+        chips_html += f'<span class="paper-chip">📄 {title} <span class="paper-chip-ready">● Ready</span></span>'
+    chips_html += '</div>'
+    st.markdown(chips_html, unsafe_allow_html=True)
+
+# -----------------------------------------------------------------------------
+# 7. Research Action Bar (Instant Academic Commands)
+# -----------------------------------------------------------------------------
+st.markdown("##### 🔬 Research Tools")
+col_a1, col_a2, col_a3, col_a4 = st.columns(4)
+with col_a1:
+    if st.button("📑 Summarize Paper", use_container_width=True, help="Generate a comprehensive 8-dimension structured academic summary"):
+        st.session_state.active_query_action = "summarize"
+    if st.button("🔬 Methodology", use_container_width=True, help="Examine mathematical formulation, algorithms, and technical pipeline"):
+        st.session_state.active_query_action = "methodology"
+with col_a2:
+    compare_disabled = total_indexed_papers < 2
+    compare_help = "Side-by-side comparative matrix across uploaded papers" if not compare_disabled else "Upload at least 2 papers to enable comparison"
+    if st.button("⚖️ Compare Papers", use_container_width=True, disabled=compare_disabled, help=compare_help):
+        st.session_state.active_query_action = "compare"
+    if st.button("🔍 Find Research Gaps", use_container_width=True, help="Uncover author limitations, challenges, and unexplored opportunities"):
+        st.session_state.active_query_action = "gaps"
+with col_a3:
+    if st.button("📖 Literature Review", use_container_width=True, help="Formal 8-part academic literature review across papers"):
+        st.session_state.active_query_action = "lit_review"
+    if st.button("💡 Key Findings", use_container_width=True, help="Extract core empirical findings, benchmarks, and novel contributions"):
+        st.session_state.active_query_action = "findings"
+with col_a4:
+    if st.button("📘 Explain Simply", use_container_width=True, help="Intuitive beginner-friendly explanation without complex jargon"):
+        st.session_state.active_query_action = "explain_simply"
+    if st.button("🎯 Research Quiz", use_container_width=True, help="Interactive self-assessment quiz with answers and explanations"):
+        st.session_state.active_query_action = "quiz"
 
 st.markdown("---")
 
 # -----------------------------------------------------------------------------
-# 6. Automatic PDF Upload & Document Processing Flow
+# 8. Chat Message History & Empty State
 # -----------------------------------------------------------------------------
-with st.expander("📎 Attach / Upload Research Papers (PDF)", expanded=(total_indexed_papers == 0)):
-    uploaded_pdfs = st.file_uploader(
-        "Drop research papers here to automatically analyze and index",
-        type=["pdf"],
-        accept_multiple_files=True,
-        help="Upload digital PDF research papers. Files are validated, chunked, and indexed automatically in the background.",
+messages = conv_store.get_messages(conv_id)
+
+# Empty State: Welcome banner and Suggested Research Inquiries
+if not messages and not st.session_state.active_query_action:
+    st.markdown(
+        """
+        <div style="text-align: center; padding: 30px 15px 20px 15px;">
+            <h1 style="color: #38bdf8; margin-bottom: 8px;">Welcome to ResearchMate AI</h1>
+            <p style="color: #94a3b8; font-size: 1.05rem; max-width: 650px; margin: 0 auto;">
+                Your Personal AI-Powered Research Assistant. Upload academic PDFs above, ask questions, 
+                and synthesize literature with verifiable in-text page citations.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
-    if uploaded_pdfs:
-        col_up1, col_up2 = st.columns([3, 1])
-        with col_up1:
-            st.info(f"📂 {len(uploaded_pdfs)} PDF file(s) selected. Click 'Process & Index Documents' to analyze and add to your library.")
-        with col_up2:
-            process_btn = st.button("⚡ Process & Index Documents", type="primary", use_container_width=True)
-
-        if process_btn:
-            progress_bar = st.progress(0.0)
-            status_text = st.empty()
-
-            for uploaded_file in uploaded_pdfs:
-                filename = uploaded_file.name
-                file_bytes = uploaded_file.getvalue()
-
-                def update_progress(msg: str, val: float):
-                    status_text.markdown(f"**{filename}:** {msg}")
-                    progress_bar.progress(val)
-
-                try:
-                    res = doc_manager.ingest_pdf(
-                        filename=filename,
-                        file_bytes=file_bytes,
-                        progress_callback=update_progress,
-                    )
-                    st.session_state.document_registry[res["document_id"]] = res
-                    st.success(f"✅ '{filename}' is ready! Indexed {res['total_chunks']} passages across {res['total_pages']} pages.")
-                except ScannedPDFError as exc:
-                    st.warning(f"⚠️ {str(exc)}")
-                except EncryptedPDFError as exc:
-                    st.error(f"🔒 {str(exc)}")
-                except InvalidPDFError as exc:
-                    st.error(f"❌ Invalid PDF: {str(exc)}")
-                except CorruptedPDFError as exc:
-                    st.error(f"❌ Corrupted file: {str(exc)}")
-                except EmptyPDFError as exc:
-                    st.error(f"❌ Empty file: {str(exc)}")
-                except Exception as exc:
-                    st.error(f"❌ Processing failed for '{filename}': {str(exc)}")
-
-            progress_bar.empty()
-            status_text.empty()
-            sync_document_registry()
+    st.markdown("##### 💡 Suggested Research Inquiries")
+    col_p1, col_p2, col_p3 = st.columns(3)
+    with col_p1:
+        if st.button("📘 Explain paper in simple terms\n\nHigh-level conceptual breakdown for non-specialists", use_container_width=True):
+            st.session_state.active_query_action = "explain_simply"
+            st.rerun()
+        if st.button("🔬 What methodology is used?\n\nExamine proposed frameworks and algorithms", use_container_width=True):
+            st.session_state.active_query_action = "methodology"
+            st.rerun()
+    with col_p2:
+        if st.button("📊 What are the main findings?\n\nKey experimental results and contributions", use_container_width=True):
+            st.session_state.active_query_action = "findings"
+            st.rerun()
+        if st.button("⚠️ Identify limitations & gaps\n\nExamine author constraints and unexplored areas", use_container_width=True):
+            st.session_state.active_query_action = "gaps"
+            st.rerun()
+    with col_p3:
+        if st.button("⚖️ Compare my uploaded papers\n\nSynthesize methodological trade-offs across documents", use_container_width=True, disabled=total_indexed_papers < 2):
+            st.session_state.active_query_action = "compare"
+            st.rerun()
+        if st.button("📖 Prepare a literature review\n\nFormal academic synthesis with in-text citations", use_container_width=True):
+            st.session_state.active_query_action = "lit_review"
             st.rerun()
 
-# -----------------------------------------------------------------------------
-# 7. Tool Views Implementation
-# -----------------------------------------------------------------------------
+# Render existing conversation messages
+for msg in messages:
+    if msg["role"] == "user":
+        with st.chat_message("user", avatar="🧑‍💻"):
+            st.markdown(msg["content"])
+    else:
+        with st.chat_message("assistant", avatar="🎓"):
+            st.markdown(msg["content"])
+            citations = msg.get("citations", [])
+            if citations:
+                with st.expander(f"📚 Verifiable Source Citations ({len(citations)})", expanded=False):
+                    for cit in citations:
+                        score_pct = f"{cit.get('similarity_score', 0) * 100:.1f}%"
+                        title = cit.get("paper_title", "Unknown Paper")
+                        page = cit.get("page_number", "?")
+                        st.markdown(f"**[{cit.get('citation_id', '•')}] {title} — Page {page}** `Relevance: {score_pct}`")
+                        snippet = cit.get("snippet", "")
+                        if snippet:
+                            st.caption(f"_{snippet}_")
 
-# -------------------------
-# Tool 1: 💬 Ask AI (Chat)
-# -------------------------
-if selected_tool == "💬 Ask AI":
-    conv_id = st.session_state.conversation_id
-    messages = conv_store.get_messages(conv_id)
+# -----------------------------------------------------------------------------
+# 9. Query Execution & Research Action Dispatcher
+# -----------------------------------------------------------------------------
+chat_input_val = st.chat_input("Ask a question about your research papers, methodologies, or findings...")
 
-    # Empty State: Welcome banner & Suggested Prompts
-    if not messages:
-        st.markdown(
-            """
-            <div style="text-align: center; padding: 25px 15px 15px 15px;">
-                <h1 style="color: #38bdf8; margin-bottom: 6px;">Welcome to ResearchMate AI</h1>
-                <p style="color: #94a3b8; font-size: 1.05rem; max-width: 650px; margin: 0 auto;">
-                    What would you like to explore today? Upload your research papers, ask natural-language questions, 
-                    and synthesize insights with verifiable in-text page citations.
-                </p>
-            </div>
-            """,
-            unsafe_allow_html=True,
+# Determine effective query: either typed in input or triggered by research tool
+active_action = st.session_state.active_query_action
+query_to_process = None
+
+if active_action:
+    st.session_state.active_query_action = None
+    if total_indexed_papers == 0:
+        st.warning("⚠️ Please upload at least one research paper above to perform research analysis.")
+    else:
+        doc_ids = list(document_registry.keys())
+        primary_doc_id = doc_ids[0]
+        primary_title = document_registry[primary_doc_id].get("paper_title", "Research Paper")
+
+        if active_action == "summarize":
+            query_to_process = f"Provide a comprehensive, structured academic summary of '{primary_title}' across all core research dimensions."
+        elif active_action == "methodology":
+            query_to_process = f"Explain the proposed methodology, architecture, and mathematical algorithms of '{primary_title}' in detail."
+        elif active_action == "compare":
+            query_to_process = "Compare the research objectives, proposed methodologies, datasets, algorithms, and empirical results across all uploaded research papers."
+        elif active_action == "gaps":
+            query_to_process = "Identify the primary author-acknowledged limitations, methodological constraints, and unexplored research gaps across the uploaded papers."
+        elif active_action == "lit_review":
+            query_to_process = "Synthesize an academic literature review covering the theoretical context, paper-wise contributions, comparative findings, and open research directions."
+        elif active_action == "findings":
+            query_to_process = "What are the major scientific findings, empirical benchmarks, and primary contributions established in this research?"
+        elif active_action == "explain_simply":
+            query_to_process = f"Explain the core concept and methodology of '{primary_title}' in clear, intuitive, beginner-friendly terms with real-world analogies."
+        elif active_action == "quiz":
+            query_to_process = "Generate a research comprehension quiz with multiple-choice questions, conceptual prompts, and verifiable answers based on the uploaded papers."
+
+elif chat_input_val:
+    query_to_process = chat_input_val
+
+# Execute query if one is submitted or triggered
+if query_to_process:
+    if total_indexed_papers == 0:
+        st.warning("⚠️ Please upload at least one research paper above before asking questions.")
+    else:
+        # 1. Save user message to database
+        conv_store.add_message(
+            conversation_id=conv_id,
+            role="user",
+            content=query_to_process,
         )
 
-        st.markdown("##### 💡 Suggested Research Inquiries")
-        col_p1, col_p2, col_p3 = st.columns(3)
-        with col_p1:
-            if st.button("📘 Explain in simple terms\n\nHigh-level conceptual breakdown for non-specialists", use_container_width=True):
-                st.session_state.suggested_prompt = "Explain the core concept and objective of the uploaded paper in simple, beginner-friendly terms."
-                st.rerun()
-            if st.button("🔬 What methodology is used?\n\nExamine proposed frameworks and algorithms", use_container_width=True):
-                st.session_state.suggested_prompt = "What is the primary methodology, architecture, or algorithm proposed in this research?"
-                st.rerun()
-        with col_p2:
-            if st.button("📊 What are the main findings?\n\nKey experimental results and contributions", use_container_width=True):
-                st.session_state.suggested_prompt = "What are the major experimental findings, contributions, and quantitative benchmarks achieved?"
-                st.rerun()
-            if st.button("⚠️ Identify limitations\n\nExamine author constraints and hardware bottlenecks", use_container_width=True):
-                st.session_state.suggested_prompt = "What are the primary limitations, assumptions, and hardware or dataset constraints acknowledged by the authors?"
-                st.rerun()
-        with col_p3:
-            if st.button("⚖️ Compare uploaded papers\n\nSynthesize methodological trade-offs across documents", use_container_width=True):
-                st.session_state.suggested_prompt = "Compare the approaches, methodologies, and findings across all my uploaded research papers."
-                st.rerun()
-            if st.button("📖 Prepare literature review\n\nFormal academic synthesis with in-text citations", use_container_width=True):
-                st.session_state.suggested_prompt = "Help me prepare an academic literature review summarizing the background, contributions, and research gaps."
-                st.rerun()
+        # 2. Render user bubble immediately
+        with st.chat_message("user", avatar="🧑‍💻"):
+            st.markdown(query_to_process)
 
-    # Render Conversation Messages
-    for msg in messages:
-        if msg["role"] == "user":
-            with st.chat_message("user", avatar="🧑‍💻"):
-                st.markdown(msg["content"])
-        else:
-            with st.chat_message("assistant", avatar="🎓"):
-                st.markdown(msg["content"])
-                citations = msg.get("citations", [])
-                if citations:
-                    with st.expander(f"📚 Verifiable Source Citations ({len(citations)})", expanded=False):
-                        for cit in citations:
-                            score_pct = f"{cit.get('similarity_score', 0) * 100:.1f}%"
-                            title = cit.get("paper_title", "Unknown Paper")
-                            page = cit.get("page_number", "?")
-                            st.markdown(f"**[{cit.get('citation_id', '•')}] {title} — Page {page}** `Relevance: {score_pct}`")
-                            snippet = cit.get("snippet", "")
-                            if snippet:
-                                st.caption(f"_{snippet}_")
+        # 3. Process query using appropriate backend service
+        with st.chat_message("assistant", avatar="🎓"):
+            with st.spinner("Analyzing research papers and retrieving verifiable context..."):
+                try:
+                    q_lower = query_to_process.lower()
+                    doc_ids = list(document_registry.keys())
+                    primary_doc_id = doc_ids[0]
 
-    # Chat Input Box
-    chat_prompt = st.chat_input("Ask a question about your research papers, methodologies, or findings...")
-    if st.session_state.suggested_prompt:
-        chat_prompt = st.session_state.suggested_prompt
-        st.session_state.suggested_prompt = None
+                    # Branch to specialized high-level engines if applicable
+                    if "compare" in q_lower and len(doc_ids) >= 2:
+                        comp_res = comparator.compare_papers(doc_ids)
+                        answer_text = comp_res.get("markdown_export", "")
+                        citations = comp_res.get("citations", [])
 
-    if chat_prompt:
-        if total_indexed_papers == 0:
-            st.warning("⚠️ Please upload at least one research paper above before asking questions.")
-        else:
-            # 1. Save user message to database
-            conv_store.add_message(
-                conversation_id=conv_id,
-                role="user",
-                content=chat_prompt,
-            )
+                    elif "literature review" in q_lower or active_action == "lit_review":
+                        lit_res = research_tools.generate_literature_review(doc_ids)
+                        answer_text = lit_res.get("review_markdown", "")
+                        citations = lit_res.get("citations", [])
 
-            # 2. Display user message immediately
-            with st.chat_message("user", avatar="🧑‍💻"):
-                st.markdown(chat_prompt)
+                    elif "explain simply" in q_lower or "beginner" in q_lower:
+                        meth_res = research_tools.explain_methodology(primary_doc_id, beginner_friendly=True)
+                        answer_text = meth_res.get("explanation_markdown", "")
+                        citations = meth_res.get("citations", [])
 
-            # 3. Retrieve context & generate grounded answer
-            with st.chat_message("assistant", avatar="🎓"):
-                with st.spinner("Analyzing research papers and retrieving verifiable context..."):
-                    try:
-                        # Build conversational history
+                    elif "quiz" in q_lower:
+                        quiz_res = research_tools.generate_quiz(doc_ids=doc_ids)
+                        answer_text = quiz_res.get("quiz_markdown", "")
+                        citations = quiz_res.get("citations", [])
+
+                    elif "structured summary" in q_lower or active_action == "summarize":
+                        sum_res = summarizer.summarize_paper(primary_doc_id)
+                        answer_text = f"### 🎯 Executive Summary\n{sum_res.get('overall_summary', '')}\n\n"
+                        dims = sum_res.get("dimensions", {})
+                        for k, cfg in CANONICAL_DIMENSIONS.items():
+                            dim_info = dims.get(k, {})
+                            answer_text += f"#### 📌 {cfg['title']}\n{dim_info.get('summary', 'Not explicitly stated in the paper.')}\n\n"
+                        citations = sum_res.get("citations", [])
+
+                    else:
+                        # Standard Conversational RAG with conversation memory
                         recent_msgs = conv_store.get_messages(conv_id)[-6:]
                         history_tuples = [(m["role"], m["content"]) for m in recent_msgs[:-1]]
 
                         rag_response = rag_pipeline.answer_question(
-                            query=chat_prompt,
+                            query=query_to_process,
                             conversation_history=history_tuples,
                         )
-
                         answer_text = rag_response.get("answer", "")
                         citations = rag_response.get("citations", [])
 
-                        st.markdown(answer_text)
+                    st.markdown(answer_text)
 
-                        if citations:
-                            with st.expander(f"📚 Verifiable Source Citations ({len(citations)})", expanded=False):
-                                for cit in citations:
-                                    score_pct = f"{cit.get('similarity_score', 0) * 100:.1f}%"
-                                    title = cit.get("paper_title", "Unknown Paper")
-                                    page = cit.get("page_number", "?")
-                                    st.markdown(f"**[{cit.get('citation_id', '•')}] {title} — Page {page}** `Relevance: {score_pct}`")
-                                    snippet = cit.get("snippet", "")
-                                    if snippet:
-                                        st.caption(f"_{snippet}_")
+                    if citations:
+                        with st.expander(f"📚 Verifiable Source Citations ({len(citations)})", expanded=False):
+                            for cit in citations:
+                                score_pct = f"{cit.get('similarity_score', 0) * 100:.1f}%"
+                                title = cit.get("paper_title", "Unknown Paper")
+                                page = cit.get("page_number", "?")
+                                st.markdown(f"**[{cit.get('citation_id', '•')}] {title} — Page {page}** `Relevance: {score_pct}`")
+                                snippet = cit.get("snippet", "")
+                                if snippet:
+                                    st.caption(f"_{snippet}_")
 
-                        # 4. Save assistant response to database
-                        conv_store.add_message(
-                            conversation_id=conv_id,
-                            role="assistant",
-                            content=answer_text,
-                            citations=citations,
-                        )
-
-                    except APIKeyMissingError:
-                        st.error("🔑 API Key Missing: Please configure your LLM API key in the `.env` file.")
-                    except LLMError as exc:
-                        st.error(f"❌ AI Generation Error: {str(exc)}")
-                    except Exception as exc:
-                        st.error(f"❌ Retrieval Error: {str(exc)}")
-
-# -----------------------------------
-# Tool 2: 📑 Smart Paper Summarization
-# -----------------------------------
-elif selected_tool == "📑 Summarize":
-    st.subheader("📑 Structured Research Paper Summarization")
-    st.markdown(
-        "Synthesize any indexed research paper across **8 canonical scientific dimensions** "
-        "with strictly grounded facts and page-level citations."
-    )
-
-    if total_indexed_papers == 0:
-        st.info("Please upload a research paper to generate structured summaries.")
-    else:
-        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
-        selected_doc_id = st.selectbox(
-            "Select Paper to Summarize",
-            options=list(doc_options.keys()),
-            format_func=lambda x: doc_options.get(x, x),
-        )
-
-        if st.button("Generate Structured Summary", type="primary"):
-            with st.spinner("Extracting multi-dimensional scientific summary..."):
-                try:
-                    summary_result = summarizer.summarize_paper(
-                        document_id=selected_doc_id,
-                        paper_title=doc_options.get(selected_doc_id),
-                    )
-                    paper_title = summary_result.get("paper_title", doc_options.get(selected_doc_id, "Research Paper"))
-
-                    # Display Overall Executive Summary
-                    st.markdown("### 🎯 Executive Summary")
-                    st.markdown(summary_result.get("overall_summary", "No overall summary available."))
-
-                    # Display 8 Canonical Dimensions
-                    st.markdown("### 🔬 In-Depth Dimensional Analysis")
-                    dimensions = summary_result.get("dimensions", {})
-                    for dim_key, dim_title in DIMENSION_TITLES.items():
-                        dim_data = dimensions.get(dim_key, {})
-                        with st.expander(f"📌 {dim_title}", expanded=(dim_key == "methodology")):
-                            st.markdown(dim_data.get("summary", "Not explicitly stated in the paper."))
-                            cits = dim_data.get("citations", [])
-                            if cits:
-                                st.markdown("**Source Passages:**")
-                                for c in cits:
-                                    st.caption(f"• Page {c.get('page_number', '?')} (Relevance: {c.get('similarity_score', 0)*100:.1f}%)")
-
-                    # Save and Export Controls
-                    st.markdown("---")
-                    col_s1, col_s2 = st.columns(2)
-                    with col_s1:
-                        if st.button("💾 Save to Insights", key="save_sum_ins"):
-                            full_text = f"# Executive Summary\n{summary_result.get('overall_summary', '')}\n\n"
-                            for k, t in DIMENSION_TITLES.items():
-                                full_text += f"## {t}\n{dimensions.get(k, {}).get('summary', '')}\n\n"
-                            conv_store.save_insight(
-                                title=f"Summary: {paper_title}",
-                                insight_type="summary",
-                                content=full_text,
-                                doc_ids=[selected_doc_id],
-                            )
-                            st.success("Summary saved to your Research Insights!")
-                    with col_s2:
-                        report_md = research_tools.format_export_report(
-                            title=f"Structured Summary: {paper_title}",
-                            content=summary_result.get("overall_summary", ""),
-                            report_type="Paper Summary",
-                        )
-                        st.download_button(
-                            "📥 Download Markdown Report",
-                            data=report_md,
-                            file_name=f"Summary_{paper_title}.md",
-                            mime="text/markdown",
-                        )
-
-                except Exception as exc:
-                    st.error(f"Summarization error: {str(exc)}")
-
-# -----------------------------------
-# Tool 3: ⚖️ Multi-Paper Comparison
-# -----------------------------------
-elif selected_tool == "⚖️ Compare Papers":
-    st.subheader("⚖️ Multi-Paper Comparative Matrix")
-    st.markdown(
-        "Contrast architectures, algorithms, datasets, metrics, limitations, and future directions "
-        "side-by-side across multiple research papers."
-    )
-
-    if total_indexed_papers < 2:
-        st.warning(f"⚠️ Comparison requires at least 2 indexed research papers. Currently available: {total_indexed_papers}. Please upload additional papers.")
-    else:
-        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
-        selected_docs = st.multiselect(
-            "Select Papers to Compare (minimum 2)",
-            options=list(doc_options.keys()),
-            default=list(doc_options.keys())[:min(3, len(doc_options))],
-            format_func=lambda x: doc_options.get(x, x),
-        )
-
-        if len(selected_docs) >= 2:
-            if st.button("Generate Comparative Matrix", type="primary"):
-                with st.spinner("Analyzing comparative dimensions and contrasting methodologies..."):
-                    try:
-                        comp_result = comparator.compare_papers(selected_docs)
-
-                        # Display Side-by-Side Matrix
-                        st.markdown("### 📊 Side-by-Side Dimensional Comparison")
-                        matrix_df = comparator.build_comparison_dataframe(comp_result)
-                        st.dataframe(matrix_df, use_container_width=True)
-
-                        # Gap Analysis
-                        gap_analysis = comp_result.get("gap_analysis", "")
-                        if gap_analysis:
-                            st.markdown("### 🔍 Collective Research Gaps & Trade-offs")
-                            st.markdown(gap_analysis)
-
-                        # Save and Export
-                        st.markdown("---")
-                        col_c1, col_c2 = st.columns(2)
-                        with col_c1:
-                            if st.button("💾 Save Comparison to Insights"):
-                                md_export = comp_result.get("markdown_export", "")
-                                conv_store.save_insight(
-                                    title=f"Comparison: {len(selected_docs)} Papers",
-                                    insight_type="comparison",
-                                    content=md_export,
-                                    doc_ids=selected_docs,
-                                )
-                                st.success("Comparison saved to Insights!")
-                        with col_c2:
-                            st.download_button(
-                                "📥 Download Comparison Matrix (Markdown)",
-                                data=comp_result.get("markdown_export", ""),
-                                file_name="Multi_Paper_Comparison.md",
-                                mime="text/markdown",
-                            )
-
-                    except Exception as exc:
-                        st.error(f"Comparison error: {str(exc)}")
-        else:
-            st.info("Select at least 2 papers from the list above to enable comparison.")
-
-# -----------------------------------
-# Tool 4: 🔍 Research Gap Finder
-# -----------------------------------
-elif selected_tool == "🔍 Research Gaps":
-    st.subheader("🔍 Research Gap & Limitations Finder")
-    st.markdown(
-        "Uncover explicitly acknowledged author limitations, recurring challenges across the literature, "
-        "and AI-inferred unexplored opportunities."
-    )
-
-    if total_indexed_papers == 0:
-        st.info("Upload research papers to identify research gaps.")
-    else:
-        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
-        selected_doc_ids = st.multiselect(
-            "Select Papers for Gap Analysis",
-            options=list(doc_options.keys()),
-            default=list(doc_options.keys()),
-            format_func=lambda x: doc_options.get(x, x),
-        )
-
-        if selected_doc_ids:
-            if st.button("Discover Research Gaps", type="primary"):
-                with st.spinner("Extracting limitations, constraints, and research opportunities..."):
-                    try:
-                        insights = insights_engine.generate_insights(selected_doc_ids)
-
-                        # Author-Stated Limitations vs AI-Inferred Opportunities
-                        st.markdown("### ⚠️ Author-Acknowledged Limitations & Boundaries")
-                        st.markdown(insights.get("common_limitations", "No common limitations extracted."))
-
-                        st.markdown("### 💡 High-Potential Research Gaps & Next Frontiers")
-                        st.markdown(insights.get("future_opportunities", "No future opportunities extracted."))
-
-                        st.markdown("### 🔄 Recurring Problems & Approaches")
-                        st.markdown(insights.get("recurring_problems", "No recurring problems identified."))
-
-                        # Save to Insights
-                        if st.button("💾 Save Gaps Analysis"):
-                            combined_text = f"## Limitations\n{insights.get('common_limitations','')}\n\n## Opportunities\n{insights.get('future_opportunities','')}"
-                            conv_store.save_insight(
-                                title=f"Research Gaps: {len(selected_doc_ids)} Papers",
-                                insight_type="gaps",
-                                content=combined_text,
-                                doc_ids=selected_doc_ids,
-                            )
-                            st.success("Research gaps saved to Insights!")
-
-                    except Exception as exc:
-                        st.error(f"Gap analysis error: {str(exc)}")
-
-# -----------------------------------
-# Tool 5: 📖 Literature Review Generator
-# -----------------------------------
-elif selected_tool == "📖 Literature Review":
-    st.subheader("📖 Formal Academic Literature Review Generator")
-    st.markdown(
-        "Synthesize a publication-grade literature review across your uploaded research papers, "
-        "structured into 8 academic sections with verifiable in-text page citations."
-    )
-
-    if total_indexed_papers == 0:
-        st.info("Upload research papers to generate literature reviews.")
-    else:
-        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
-        review_doc_ids = st.multiselect(
-            "Select Papers for Literature Review",
-            options=list(doc_options.keys()),
-            default=list(doc_options.keys()),
-            format_func=lambda x: doc_options.get(x, x),
-        )
-
-        topic_focus = st.text_input(
-            "Optional Focus Area or Sub-topic",
-            placeholder="e.g. Attention mechanisms, efficiency benchmarks, zero-shot generalization...",
-        )
-
-        if review_doc_ids:
-            if st.button("Synthesize Literature Review", type="primary"):
-                with st.spinner("Synthesizing comprehensive academic literature review..."):
-                    try:
-                        review_result = research_tools.generate_literature_review(
-                            doc_ids=review_doc_ids,
-                            topic_focus=topic_focus.strip() or None,
-                        )
-
-                        review_md = review_result.get("review_markdown", "")
-                        st.markdown(review_md)
-
-                        citations = review_result.get("citations", [])
-                        if citations:
-                            with st.expander(f"📚 Cited Sources ({len(citations)})", expanded=False):
-                                for c in citations:
-                                    st.caption(f"• **{c.get('paper_title')}** — Page {c.get('page_number')} (Relevance: {c.get('similarity_score',0)*100:.1f}%)")
-
-                        # Save and Export Controls
-                        st.markdown("---")
-                        col_l1, col_l2 = st.columns(2)
-                        with col_l1:
-                            if st.button("💾 Save Literature Review"):
-                                conv_store.save_insight(
-                                    title=f"Lit Review ({len(review_doc_ids)} Papers)",
-                                    insight_type="lit_review",
-                                    content=review_md,
-                                    doc_ids=review_doc_ids,
-                                )
-                                st.success("Literature Review saved to Insights!")
-                        with col_l2:
-                            report_file = research_tools.format_export_report(
-                                title="Academic Literature Review",
-                                content=review_md,
-                                report_type="Literature Review",
-                                citations=citations,
-                            )
-                            st.download_button(
-                                "📥 Download Literature Review (Markdown)",
-                                data=report_file,
-                                file_name="Academic_Literature_Review.md",
-                                mime="text/markdown",
-                            )
-
-                    except Exception as exc:
-                        st.error(f"Literature review generation failed: {str(exc)}")
-
-# -----------------------------------
-# Tool 6: 🔬 Methodology Explainer
-# -----------------------------------
-elif selected_tool == "🔬 Explain Methodology":
-    st.subheader("🔬 Methodology & Framework Explainer")
-    st.markdown(
-        "Demystify complex models, mathematical algorithms, training pipelines, and architectures "
-        "with step-by-step technical breakdowns."
-    )
-
-    if total_indexed_papers == 0:
-        st.info("Upload research papers to explore methodologies.")
-    else:
-        doc_options = {p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()}
-        target_doc_id = st.selectbox(
-            "Select Paper to Analyze",
-            options=list(doc_options.keys()),
-            format_func=lambda x: doc_options.get(x, x),
-        )
-
-        beginner_toggle = st.checkbox(
-            "Explain in beginner-friendly language (intuitive analogies & plain explanations)",
-            value=False,
-        )
-
-        if st.button("Break Down Methodology", type="primary"):
-            with st.spinner("Analyzing technical architectures and mathematical stages..."):
-                try:
-                    explanation_res = research_tools.explain_methodology(
-                        doc_id=target_doc_id,
-                        beginner_friendly=beginner_toggle,
+                    # 4. Save assistant response to conversation store
+                    conv_store.add_message(
+                        conversation_id=conv_id,
+                        role="assistant",
+                        content=answer_text,
+                        citations=citations,
                     )
 
-                    expl_md = explanation_res.get("explanation_markdown", "")
-                    st.markdown(expl_md)
-
-                    # Export / Save
-                    col_m1, col_m2 = st.columns(2)
-                    with col_m1:
-                        if st.button("💾 Save Methodology Breakdown"):
-                            conv_store.save_insight(
-                                title=f"Methodology: {doc_options.get(target_doc_id)}",
-                                insight_type="methodology",
-                                content=expl_md,
-                                doc_ids=[target_doc_id],
-                            )
-                            st.success("Methodology explanation saved!")
-                    with col_m2:
-                        report_text = research_tools.format_export_report(
-                            title=f"Methodology Breakdown: {doc_options.get(target_doc_id)}",
-                            content=expl_md,
-                            report_type="Methodology Analysis",
-                        )
-                        st.download_button(
-                            "📥 Download Report (Markdown)",
-                            data=report_text,
-                            file_name="Methodology_Breakdown.md",
-                            mime="text/markdown",
-                        )
-
+                except APIKeyMissingError:
+                    st.error("🔑 API Key Missing: Please configure your LLM API key in the `.env` file.")
+                except LLMError as exc:
+                    st.error(f"❌ AI Generation Error: {str(exc)}")
                 except Exception as exc:
-                    st.error(f"Methodology explanation error: {str(exc)}")
-
-# -----------------------------------
-# Tool 7: 🎯 Research Quiz Generator
-# -----------------------------------
-elif selected_tool == "🎯 Research Quiz":
-    st.subheader("🎯 Research Comprehension Quiz")
-    st.markdown(
-        "Test your understanding of the research papers with automatically generated "
-        "multiple-choice questions, conceptual prompts, and detailed verifiable explanations."
-    )
-
-    if total_indexed_papers == 0:
-        st.info("Upload research papers to generate comprehension quizzes.")
-    else:
-        doc_options = {"all": "All Uploaded Research Papers"}
-        doc_options.update({p_id: doc.get("paper_title", p_id) for p_id, doc in document_registry.items()})
-
-        quiz_target = st.selectbox(
-            "Select Target Paper(s)",
-            options=list(doc_options.keys()),
-            format_func=lambda x: doc_options.get(x, x),
-        )
-
-        num_q = st.slider("Number of Questions", min_value=3, max_value=8, value=5)
-
-        if st.button("Generate Research Quiz", type="primary"):
-            with st.spinner("Formulating comprehension questions and answer keys..."):
-                try:
-                    target_id = None if quiz_target == "all" else quiz_target
-                    quiz_res = research_tools.generate_quiz(
-                        doc_id=target_id,
-                        num_questions=num_q,
-                    )
-
-                    st.markdown(quiz_res.get("quiz_markdown", ""))
-
-                    # Save Quiz
-                    if st.button("💾 Save Quiz to Insights"):
-                        conv_store.save_insight(
-                            title=f"Quiz: {doc_options.get(quiz_target)}",
-                            insight_type="quiz",
-                            content=quiz_res.get("quiz_markdown", ""),
-                            doc_ids=[quiz_target] if quiz_target != "all" else None,
-                        )
-                        st.success("Quiz saved to Insights!")
-
-                except Exception as exc:
-                    st.error(f"Quiz generation error: {str(exc)}")
-
+                    st.error(f"❌ Analysis Error: {str(exc)}")

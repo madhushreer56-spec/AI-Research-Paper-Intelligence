@@ -160,6 +160,40 @@ class TextChunker:
 
         return structured_chunks
 
+    def chunk_pages(
+        self,
+        pages: List[Dict[str, Any]],
+        document_id: str,
+        paper_title: str,
+        chunk_size: Optional[int] = None,
+        chunk_overlap: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Processes a list of page extraction dictionaries by chunking each page
+        independently to maintain strict page citation isolation.
+
+        Args:
+            pages (List[Dict[str, Any]]): List of page dictionaries.
+            document_id (str): Unique document identifier.
+            paper_title (str): Title or filename of the paper.
+            chunk_size (Optional[int]): Optional chunk size override.
+            chunk_overlap (Optional[int]): Optional overlap override.
+
+        Returns:
+            List[Dict[str, Any]]: Complete list of all chunks across all pages.
+        """
+        all_chunks: List[Dict[str, Any]] = []
+        for page in pages:
+            page_chunks = self.chunk_page(
+                page_dict=page,
+                document_id=document_id,
+                paper_title=paper_title,
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+            )
+            all_chunks.extend(page_chunks)
+        return all_chunks
+
     def chunk_document(
         self,
         doc_data: Dict[str, Any],
@@ -182,16 +216,10 @@ class TextChunker:
         paper_title = doc_data.get("filename", "Untitled Paper")
         pages = doc_data.get("pages", [])
 
-        all_chunks: List[Dict[str, Any]] = []
-
-        for page in pages:
-            page_chunks = self.chunk_page(
-                page_dict=page,
-                document_id=doc_id,
-                paper_title=paper_title,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-            )
-            all_chunks.extend(page_chunks)
-
-        return all_chunks
+        return self.chunk_pages(
+            pages=pages,
+            document_id=doc_id,
+            paper_title=paper_title,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )

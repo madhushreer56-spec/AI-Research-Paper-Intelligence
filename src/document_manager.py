@@ -96,7 +96,8 @@ class DocumentManager:
         # Step 2: Clean page texts while preserving page metadata
         cleaned_pages = []
         for page in raw_pages:
-            cleaned_text = clean_text(page.get("raw_text", ""))
+            raw_text = page.get("text", "") or page.get("raw_text", "")
+            cleaned_text = clean_text(raw_text)
             cleaned_pages.append({
                 "page_number": page["page_number"],
                 "text": cleaned_text,
@@ -116,15 +117,10 @@ class DocumentManager:
 
         # Step 4: Embedding generation
         report("Preparing document for AI analysis...", 0.80)
-        texts_to_embed = [c["text"] for c in chunks]
-        embeddings = self.embedding_service.generate_batch_embeddings(texts_to_embed)
+        enriched_chunks = self.embedding_service.embed_chunks(chunks)
 
         # Step 5: Store in ChromaDB
-        for chunk, emb in zip(chunks, embeddings):
-            chunk["embedding"] = emb
-            chunk["document_id"] = doc_id
-            chunk["paper_title"] = filename
-        self.vector_store.add_chunks(chunks)
+        self.vector_store.add_chunks(enriched_chunks)
 
         report("Your research paper is ready!", 1.0)
 
