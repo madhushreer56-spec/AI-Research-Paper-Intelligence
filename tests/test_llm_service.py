@@ -12,6 +12,9 @@ from src.llm_service import (
     LLMError,
     APIKeyMissingError,
     ProviderNotSupportedError,
+    ModelNotFoundError,
+    AuthenticationError,
+    RateLimitError,
 )
 
 
@@ -72,11 +75,11 @@ def test_is_configured_with_empty_or_placeholder_key():
 
 def test_get_provider_info_telemetry():
     """Ensure telemetry dictionary returns expected keys and values."""
-    service = LLMService(provider="groq", api_key="test_key", model="llama-3.3-70b-versatile")
+    service = LLMService(provider="groq", api_key="test_key", model="openai/gpt-oss-120b")
     info = service.get_provider_info()
 
     assert info["provider"] == "groq"
-    assert info["model"] == "llama-3.3-70b-versatile"
+    assert info["model"] == "openai/gpt-oss-120b"
     assert info["configured"] is True
     assert info["temperature"] == 0.0
 
@@ -111,7 +114,7 @@ def test_groq_generation_success(mock_groq_class):
     mock_response = MagicMock(choices=[mock_choice])
     mock_client.chat.completions.create.return_value = mock_response
 
-    service = LLMService(provider="groq", api_key="gsk_mock_key", model="llama-3.3-70b-versatile")
+    service = LLMService(provider="groq", api_key="gsk_mock_key", model="openai/gpt-oss-120b")
     result = service.generate(
         prompt="Explain attention mechanism.",
         system_prompt="Answer based only on context.",
@@ -120,13 +123,77 @@ def test_groq_generation_success(mock_groq_class):
     assert result == "The Transformer relies on scaled dot-product attention."
     mock_groq_class.assert_called_once_with(api_key="gsk_mock_key")
     mock_client.chat.completions.create.assert_called_once_with(
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b",
         messages=[
             {"role": "system", "content": "Answer based only on context."},
             {"role": "user", "content": "Explain attention mechanism."},
         ],
         temperature=0.0,
     )
+
+
+@patch("groq.Groq")
+def test_groq_generation_model_not_found_raises_error(mock_groq_class):
+    """Test Groq NotFoundError is converted into ModelNotFoundError."""
+    import groq
+    mock_client = MagicMock()
+    mock_groq_class.return_value = mock_client
+    mock_response = MagicMock()
+    mock_response.status_code = 404
+    mock_client.chat.completions.create.side_effect = groq.NotFoundError(
+        message="model_not_found: llama-3.3-70b-versatile",
+        response=mock_response,
+        body={"error": {"message": "model_not_found"}},
+    )
+
+    service = LLMService(provider="groq", api_key="gsk_mock_key", model="llama-3.3-70b-versatile")
+    with pytest.raises(ModelNotFoundError, match="not found or deprecated"):
+        service.generate(prompt="What is self-attention?")
+
+
+@patch("groq.Groq")
+def test_groq_generation_authentication_failure(mock_groq_class):
+    """Test Groq AuthenticationError is converted into AuthenticationError."""
+    import groq
+    mock_client = MagicMock()
+    mock_groq_class.return_value = mock_client
+    mock_response = MagicMock()
+    mock_response.status_code = 401
+    mock_client.chat.completions.create.side_effect = groq.AuthenticationError(
+        message="Invalid API Key",
+        response=mock_response,
+        body={"error": {"message": "Invalid API Key"}},
+    )
+
+    service = LLMService(provider="groq", api_key="gsk_invalid_key")
+    with pytest.raises(AuthenticationError, match="authentication failed"):
+        service.generate(prompt="What is self-attention?")
+
+
+@patch("groq.Groq")
+def test_groq_generation_rate_limit(mock_groq_class):
+    """Test Groq RateLimitError is converted into RateLimitError."""
+    import groq
+    mock_client = MagicMock()
+    mock_groq_class.return_value = mock_client
+    mock_response = MagicMock()
+    mock_response.status_code = 429
+    mock_client.chat.completions.create.side_effect = groq.RateLimitError(
+        message="Rate limit reached",
+        response=mock_response,
+        body={"error": {"message": "Rate limit reached"}},
+    )
+
+    service = LLMService(provider="groq", api_key="gsk_mock_key")
+    with pytest.raises(RateLimitError, match="rate limit or quota exceeded"):
+        service.generate(prompt="What is self-attention?")
+
+
+def test_groq_default_model_and_env_override(monkeypatch):
+    """Ensure GROQ_MODEL environment variable dynamically configures the default model."""
+    monkeypatch.setenv("GROQ_MODEL", "custom/groq-model-v1")
+    service = LLMService(provider="groq", api_key="gsk_test")
+    assert service.model == "custom/groq-model-v1"
 
 
 @patch("groq.Groq")

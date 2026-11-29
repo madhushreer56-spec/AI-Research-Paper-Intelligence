@@ -5,6 +5,7 @@ Provides a unified, provider-agnostic interface for calling Large Language Model
 (Groq, Google Gemini, and OpenAI) configured strictly via environment variables.
 """
 
+import os
 from typing import Any, Dict, List, Optional
 import requests
 import groq
@@ -36,6 +37,21 @@ class APIKeyMissingError(LLMError):
 
 class ProviderNotSupportedError(LLMError):
     """Raised when an unrecognized LLM provider is requested."""
+    pass
+
+
+class ModelNotFoundError(LLMError):
+    """Raised when the specified model ID is not found or has been deprecated."""
+    pass
+
+
+class AuthenticationError(LLMError):
+    """Raised when provider API authentication fails."""
+    pass
+
+
+class RateLimitError(LLMError):
+    """Raised when provider API rate limit or quota has been reached."""
     pass
 
 
@@ -98,6 +114,8 @@ class LLMService:
         # Resolve model name
         if model is not None:
             self.model = model.strip()
+        elif self.provider == "groq":
+            self.model = os.getenv("GROQ_MODEL", GROQ_MODEL).strip()
         else:
             self.model = self.DEFAULT_MODELS.get(self.provider, "default-model")
 
@@ -160,7 +178,7 @@ class LLMService:
             raise ProviderNotSupportedError(f"Handler for provider '{self.provider}' not found.")
 
     def _generate_groq(self, prompt: str, system_prompt: Optional[str] = None) -> str:
-        """Execute text generation via Groq API client."""
+        """Execute text generation via Groq API client with structured error handling."""
         try:
             client = groq.Groq(api_key=self.api_key)
             messages: List[Dict[str, str]] = []
@@ -176,6 +194,24 @@ class LLMService:
             )
             content = response.choices[0].message.content
             return content.strip() if content else ""
+        except groq.NotFoundError as exc:
+            raise ModelNotFoundError(
+                f"Groq model '{self.model}' not found or deprecated: {exc}. "
+                f"Please verify or update GROQ_MODEL in your environment."
+            ) from exc
+        except groq.AuthenticationError as exc:
+            raise AuthenticationError(
+                f"Groq API authentication failed: {exc}. "
+                f"Please check your GROQ_API_KEY."
+            ) from exc
+        except groq.RateLimitError as exc:
+            raise RateLimitError(
+                f"Groq API rate limit or quota exceeded: {exc}."
+            ) from exc
+        except groq.APIStatusError as exc:
+            raise LLMError(f"Groq API returned HTTP {exc.status_code}: {exc.message}") from exc
+        except groq.APIConnectionError as exc:
+            raise LLMError(f"Groq API connection error: {exc}") from exc
         except Exception as exc:
             raise LLMError(f"Groq API generation failed: {exc}") from exc
 

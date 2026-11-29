@@ -86,7 +86,7 @@ Traditional keyword search is inadequate. This platform uses **semantic search**
 | **PDF Extraction** | PyMuPDF (`fitz`) | ≥ 1.24.0 |
 | **Embedding Model** | Sentence Transformers — `all-MiniLM-L6-v2` | ≥ 3.0.0 |
 | **Vector Database** | ChromaDB (local persistent) | ≥ 0.5.0 |
-| **LLM: Groq** | `llama-3.3-70b-versatile` | via `groq` ≥ 0.9.0 |
+| **LLM: Groq** | `openai/gpt-oss-120b` | via `groq` ≥ 0.9.0 |
 | **LLM: Gemini** | `gemini-2.0-flash` | via `google-genai` ≥ 3.0.0 |
 | **LLM: OpenAI** | `gpt-4o-mini` | via `requests` REST |
 | **Data Handling** | Pandas | ≥ 2.2.0 |
@@ -336,7 +336,7 @@ The browser will open automatically at `http://localhost:8501`.
 | `GROQ_API_KEY` | string | `""` | Groq API key. Get from [console.groq.com](https://console.groq.com). Free tier available. |
 | `GEMINI_API_KEY` | string | `""` | Google Gemini API key. Get from [aistudio.google.com](https://aistudio.google.com). Free tier available. |
 | `OPENAI_API_KEY` | string | `""` | OpenAI API key. Get from [platform.openai.com](https://platform.openai.com). Paid only. |
-| `GROQ_MODEL` | string | `llama-3.3-70b-versatile` | Groq model identifier. |
+| `GROQ_MODEL` | string | `openai/gpt-oss-120b` | Groq model identifier. |
 | `GEMINI_MODEL` | string | `gemini-2.0-flash` | Gemini model identifier. |
 | `OPENAI_MODEL` | string | `gpt-4o-mini` | OpenAI model identifier. |
 | `EMBEDDING_MODEL_NAME` | string | `all-MiniLM-L6-v2` | Sentence Transformers model name. |

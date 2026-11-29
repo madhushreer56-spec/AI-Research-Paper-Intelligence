@@ -16,7 +16,7 @@ All configuration is managed through environment variables loaded from the `.env
 | `GROQ_API_KEY` | string | `""` | If using Groq | Groq API key. Obtain from [console.groq.com](https://console.groq.com). |
 | `GEMINI_API_KEY` | string | `""` | If using Gemini | Google AI Studio API key. Obtain from [aistudio.google.com](https://aistudio.google.com). |
 | `OPENAI_API_KEY` | string | `""` | If using OpenAI | OpenAI platform API key. Obtain from [platform.openai.com](https://platform.openai.com). |
-| `GROQ_MODEL` | string | `llama-3.3-70b-versatile` | No | Groq model identifier. |
+| `GROQ_MODEL` | string | `openai/gpt-oss-120b` | No | Groq model identifier. |
 | `GEMINI_MODEL` | string | `gemini-2.0-flash` | No | Gemini model identifier. |
 | `OPENAI_MODEL` | string | `gpt-4o-mini` | No | OpenAI model identifier. |
 
@@ -168,7 +168,7 @@ GROQ_API_KEY  = os.getenv("GROQ_API_KEY",  "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 
-GROQ_MODEL   = os.getenv("GROQ_MODEL",   "llama-3.3-70b-versatile")
+GROQ_MODEL   = os.getenv("GROQ_MODEL",   "openai/gpt-oss-120b")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 

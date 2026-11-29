@@ -59,7 +59,7 @@ def mock_llm_service():
     """Mock LLMService returning grounded text."""
     llm = MagicMock(spec=LLMService)
     llm.provider = "groq"
-    llm.model = "llama-3.3-70b-versatile"
+    llm.model = "openai/gpt-oss-120b"
     llm.generate.return_value = "The Transformer relies on scaled dot-product attention [Attention Is All You Need, Page 3]."
     return llm
 

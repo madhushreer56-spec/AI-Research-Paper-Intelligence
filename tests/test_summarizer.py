@@ -94,7 +94,7 @@ def mock_llm_service():
     """Mock LLMService generating mock academic responses."""
     llm = MagicMock(spec=LLMService)
     llm.provider = "groq"
-    llm.model = "llama-3.3-70b-versatile"
+    llm.model = "openai/gpt-oss-120b"
     llm.generate.return_value = (
         "### Overall Summary\n"
         "The authors propose the Transformer architecture [Attention Is All You Need, Page 1], "

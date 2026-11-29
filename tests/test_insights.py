@@ -99,7 +99,7 @@ def mock_llm_service():
     """Mock LLMService returning grounded cross-paper meta-analysis."""
     llm = MagicMock(spec=LLMService)
     llm.provider = "groq"
-    llm.model = "llama-3.3-70b-versatile"
+    llm.model = "openai/gpt-oss-120b"
     llm.generate.return_value = (
         "### 1. Research Trends\n"
         "#### Frequently Used Algorithms and Models\n"

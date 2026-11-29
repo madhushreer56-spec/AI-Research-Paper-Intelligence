@@ -93,7 +93,7 @@ def mock_llm_service():
     """Mock LLMService producing grounded comparative response text."""
     llm = MagicMock(spec=LLMService)
     llm.provider = "groq"
-    llm.model = "llama-3.3-70b-versatile"
+    llm.model = "openai/gpt-oss-120b"
     llm.generate.return_value = (
         "### Comparison Matrix\n"
         "#### Research Problem and Objectives\n"

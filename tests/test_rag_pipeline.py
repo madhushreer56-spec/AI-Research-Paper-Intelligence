@@ -73,7 +73,7 @@ def mock_llm_service():
     """Mock LLMService returning grounded generated answers."""
     llm = MagicMock(spec=LLMService)
     llm.provider = "groq"
-    llm.model = "llama-3.3-70b-versatile"
+    llm.model = "openai/gpt-oss-120b"
     llm.generate.return_value = (
         "The Transformer uses scaled dot-product attention [Attention Is All You Need, Page 2] "
         "and multi-head attention to project queries, keys, and values [Attention Is All You Need, Page 3]."
@@ -192,7 +192,7 @@ def test_rag_pipeline_successful_answer(mock_retriever, mock_llm_service, sample
     assert "Relevance: 90.0%" in response["citations_markdown"]
     assert len(response["retrieved_chunks"]) == 3
     assert response["provider"] == "groq"
-    assert response["model"] == "llama-3.3-70b-versatile"
+    assert response["model"] == "openai/gpt-oss-120b"
 
 
 def test_rag_pipeline_empty_query_raises_error(mock_retriever, mock_llm_service):
