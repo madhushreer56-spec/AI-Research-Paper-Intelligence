@@ -158,16 +158,38 @@ class ConversationStore:
         citations: Optional[List[Dict[str, Any]]] = None,
         message_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Append a message to a conversation and update conversation timestamp."""
+        """Append a message to a conversation and update conversation timestamp with duplicate suppression."""
+        # Auto-create conversation if it does not exist
+        if not self.get_conversation(conversation_id):
+            title = content[:35] + ("..." if len(content) > 35 else "")
+            self.create_conversation(title=title, conversation_id=conversation_id)
+
+        # Check for immediate consecutive duplicate to prevent duplicate records
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, conversation_id, role, content, citations, created_at
+                FROM messages
+                WHERE conversation_id = ?
+                ORDER BY created_at DESC, rowid DESC LIMIT 1
+                """,
+                (conversation_id,),
+            )
+            last = cursor.fetchone()
+            if last and last["role"] == role and last["content"].strip() == content.strip():
+                return {
+                    "id": last["id"],
+                    "conversation_id": last["conversation_id"],
+                    "role": last["role"],
+                    "content": last["content"],
+                    "citations": json.loads(last["citations"]) if last["citations"] else [],
+                    "created_at": last["created_at"],
+                }
+
         msg_id = message_id or f"msg_{uuid.uuid4().hex[:12]}"
         now = datetime.utcnow().isoformat()
         citations_json = json.dumps(citations or [])
-
-        # Auto-create conversation if it does not exist
-        if not self.get_conversation(conversation_id):
-            # Derive title from first user query
-            title = content[:35] + ("..." if len(content) > 35 else "")
-            self.create_conversation(title=title, conversation_id=conversation_id)
 
         with self._get_connection() as conn:
             cursor = conn.cursor()

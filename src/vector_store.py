@@ -191,6 +191,7 @@ class VectorStore:
         query_embedding: Union[List[float], np.ndarray],
         top_k: int = 5,
         document_id: Optional[str] = None,
+        filter_doc_ids: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Perform semantic similarity search against indexed chunks using cosine distance.
@@ -199,6 +200,7 @@ class VectorStore:
             query_embedding (List[float] | np.ndarray): 384-dimensional query vector.
             top_k (int): Number of most similar chunks to return. Default: 5.
             document_id (str, optional): If provided, filters search strictly to this paper.
+            filter_doc_ids (List[str], optional): If provided, limits search to this subset of papers.
 
         Returns:
             List[Dict[str, Any]]: Ranked list of matching chunks with similarity scores.
@@ -221,7 +223,14 @@ class VectorStore:
             )
 
         # Build optional metadata filter
-        where_filter = {"document_id": document_id} if document_id else None
+        if document_id:
+            where_filter = {"document_id": document_id}
+        elif filter_doc_ids and len(filter_doc_ids) == 1:
+            where_filter = {"document_id": filter_doc_ids[0]}
+        elif filter_doc_ids and len(filter_doc_ids) > 1:
+            where_filter = {"document_id": {"$in": filter_doc_ids}}
+        else:
+            where_filter = None
 
         # Clamp top_k to existing collection record count
         actual_top_k = min(max(1, top_k), self.collection.count())

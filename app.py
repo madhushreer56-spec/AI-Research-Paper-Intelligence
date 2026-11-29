@@ -29,7 +29,14 @@ from src.insights import (
     InsufficientPapersError as InsightsInsufficientPapersError,
     ResearchInsightsEngine,
 )
-from src.llm_service import APIKeyMissingError, LLMError, LLMService
+from src.llm_service import (
+    APIKeyMissingError,
+    AuthenticationError,
+    LLMError,
+    LLMService,
+    ModelNotFoundError,
+    RateLimitError,
+)
 from src.pdf_processor import (
     CorruptedPDFError,
     EmptyPDFError,
@@ -551,22 +558,34 @@ if query_to_process:
                     primary_doc_id = doc_ids[0]
 
                     # Branch to specialized high-level engines if applicable
-                    if "compare" in q_lower and len(doc_ids) >= 2:
+                    if ("compare" in q_lower or active_action == "compare") and len(doc_ids) >= 2:
                         comp_res = comparator.compare_papers(doc_ids)
-                        answer_text = comp_res.get("markdown_export", "")
+                        answer_text = (
+                            comp_res.get("markdown_report")
+                            or comp_res.get("markdown_export")
+                            or comp_res.get("raw_response", "")
+                        )
                         citations = comp_res.get("citations", [])
+
+                    elif ("compare" in q_lower or active_action == "compare") and len(doc_ids) < 2:
+                        answer_text = (
+                            "⚠️ **Multiple Papers Required for Comparison**\n\n"
+                            "Comparing research papers requires at least two uploaded research papers in your library. "
+                            "Please upload a second research paper above to automatically generate a multi-dimensional comparative matrix."
+                        )
+                        citations = []
 
                     elif "literature review" in q_lower or active_action == "lit_review":
                         lit_res = research_tools.generate_literature_review(doc_ids)
                         answer_text = lit_res.get("review_markdown", "")
                         citations = lit_res.get("citations", [])
 
-                    elif "explain simply" in q_lower or "beginner" in q_lower:
+                    elif "explain simply" in q_lower or "beginner" in q_lower or active_action == "explain_simply":
                         meth_res = research_tools.explain_methodology(primary_doc_id, beginner_friendly=True)
                         answer_text = meth_res.get("explanation_markdown", "")
                         citations = meth_res.get("citations", [])
 
-                    elif "quiz" in q_lower:
+                    elif "quiz" in q_lower or active_action == "quiz":
                         quiz_res = research_tools.generate_quiz(doc_ids=doc_ids)
                         answer_text = quiz_res.get("quiz_markdown", "")
                         citations = quiz_res.get("citations", [])
@@ -576,34 +595,48 @@ if query_to_process:
                         answer_text = f"### 🎯 Executive Summary\n{sum_res.get('overall_summary', '')}\n\n"
                         dims = sum_res.get("dimensions", {})
                         for k, cfg in CANONICAL_DIMENSIONS.items():
-                            dim_info = dims.get(k, {})
-                            answer_text += f"#### 📌 {cfg['title']}\n{dim_info.get('summary', 'Not explicitly stated in the paper.')}\n\n"
+                            dim_title = cfg["title"]
+                            dim_info = dims.get(dim_title) or dims.get(k) or {}
+                            content = (
+                                dim_info.get("content")
+                                or dim_info.get("summary")
+                                or "Not explicitly stated in the paper."
+                            )
+                            answer_text += f"#### 📌 {dim_title}\n{content}\n\n"
                         citations = sum_res.get("citations", [])
+
+                    elif active_action == "methodology":
+                        meth_res = research_tools.explain_methodology(primary_doc_id, beginner_friendly=False)
+                        answer_text = meth_res.get("explanation_markdown", "")
+                        citations = meth_res.get("citations", [])
+
+                    elif active_action == "gaps":
+                        gaps_res = insights_engine.generate_insights(doc_ids)
+                        answer_text = gaps_res.get("markdown_report", "")
+                        citations = gaps_res.get("citations", [])
+
+                    elif active_action == "findings":
+                        rag_response = rag_pipeline.answer_question(
+                            query="What are the primary scientific findings, empirical benchmark results, and novel contributions established in this research?",
+                            filter_doc_ids=doc_ids if len(doc_ids) > 1 else None,
+                            document_id=primary_doc_id if len(doc_ids) == 1 else None,
+                        )
+                        answer_text = rag_response.get("answer", "")
+                        citations = rag_response.get("citations", [])
 
                     else:
                         # Standard Conversational RAG with conversation memory
-                        recent_msgs = conv_store.get_messages(conv_id)[-6:]
+                        recent_msgs = conv_store.get_messages(conv_id)[-8:]
                         history_tuples = [(m["role"], m["content"]) for m in recent_msgs[:-1]]
 
                         rag_response = rag_pipeline.answer_question(
                             query=query_to_process,
                             conversation_history=history_tuples,
+                            filter_doc_ids=doc_ids if len(doc_ids) > 1 else None,
+                            document_id=primary_doc_id if len(doc_ids) == 1 else None,
                         )
                         answer_text = rag_response.get("answer", "")
                         citations = rag_response.get("citations", [])
-
-                    st.markdown(answer_text)
-
-                    if citations:
-                        with st.expander(f"📚 Verifiable Source Citations ({len(citations)})", expanded=False):
-                            for cit in citations:
-                                score_pct = f"{cit.get('similarity_score', 0) * 100:.1f}%"
-                                title = cit.get("paper_title", "Unknown Paper")
-                                page = cit.get("page_number", "?")
-                                st.markdown(f"**[{cit.get('citation_id', '•')}] {title} — Page {page}** `Relevance: {score_pct}`")
-                                snippet = cit.get("snippet", "")
-                                if snippet:
-                                    st.caption(f"_{snippet}_")
 
                     # 4. Save assistant response to conversation store
                     conv_store.add_message(
@@ -612,10 +645,17 @@ if query_to_process:
                         content=answer_text,
                         citations=citations,
                     )
+                    st.rerun()
 
                 except APIKeyMissingError:
-                    st.error("🔑 API Key Missing: Please configure your LLM API key in the `.env` file.")
+                    st.error("🔑 **API Key Missing**: Please configure your `GROQ_API_KEY` in your `.env` file.")
+                except ModelNotFoundError as exc:
+                    st.error(f"❌ **Model Unavailable**: {str(exc)}")
+                except AuthenticationError as exc:
+                    st.error(f"🔑 **Authentication Failure**: {str(exc)}")
+                except RateLimitError as exc:
+                    st.error(f"⏳ **Rate Limit Exceeded**: {str(exc)}")
                 except LLMError as exc:
-                    st.error(f"❌ AI Generation Error: {str(exc)}")
+                    st.error(f"❌ **AI Generation Error**: {str(exc)}")
                 except Exception as exc:
-                    st.error(f"❌ Analysis Error: {str(exc)}")
+                    st.error(f"❌ **Analysis Error**: {str(exc)}")

@@ -63,6 +63,7 @@ class Retriever:
         top_k: int = DEFAULT_TOP_K,
         document_id: Optional[str] = None,
         min_similarity: Optional[float] = None,
+        filter_doc_ids: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Execute semantic search for a natural-language query.
@@ -74,7 +75,7 @@ class Retriever:
         4. Queries ChromaDB using Cosine distance:
            Distance: d = 1 - cos(u, v)
            Similarity Score: score = 1.0 - d
-        5. Filters by optional document_id and minimum similarity threshold.
+        5. Filters by optional document_id or filter_doc_ids and minimum similarity threshold.
         6. Returns results sorted descending by relevance score.
 
         Args:
@@ -83,6 +84,7 @@ class Retriever:
             document_id (Optional[str]): If provided, limits search to a specific paper.
             min_similarity (Optional[float]): Optional threshold (0.0 to 1.0) to exclude
                 low-similarity matches.
+            filter_doc_ids (Optional[List[str]]): Optional list of paper IDs to restrict search.
 
         Returns:
             List[Dict[str, Any]]: Ranked passages with metadata and similarity scores.
@@ -131,6 +133,7 @@ class Retriever:
                 query_embedding=query_vector,
                 top_k=effective_top_k,
                 document_id=document_id,
+                filter_doc_ids=filter_doc_ids,
             )
         except Exception as exc:
             raise RetrievalError(f"Vector database search failed: {exc}") from exc

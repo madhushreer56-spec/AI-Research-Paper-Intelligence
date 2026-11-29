@@ -73,11 +73,24 @@ class ResearchToolsEngine:
             try:
                 chunks = self.retriever.retrieve(
                     query=q,
-                    top_k=4,
+                    top_k=6,
                     filter_doc_ids=doc_ids,
-                    min_similarity=0.25,
+                    min_similarity=0.1,
                 )
                 aggregated_chunks.extend(chunks)
+            except Exception:
+                continue
+
+        # Ensure representation from each specific paper
+        for d_id in doc_ids:
+            try:
+                p_chunks = self.retriever.retrieve(
+                    query="overview methodology results contributions limitations",
+                    top_k=4,
+                    document_id=d_id,
+                    min_similarity=0.1,
+                )
+                aggregated_chunks.extend(p_chunks)
             except Exception:
                 continue
 
@@ -89,6 +102,23 @@ class ResearchToolsEngine:
             if cid not in seen_ids:
                 seen_ids.add(cid)
                 unique_chunks.append(c)
+
+        if not unique_chunks:
+            # Fallback: broad collection retrieval without query threshold
+            for d_id in doc_ids:
+                try:
+                    p_chunks = self.retriever.retrieve(
+                        query="research paper",
+                        top_k=5,
+                        document_id=d_id,
+                    )
+                    for c in p_chunks:
+                        cid = c.get("chunk_id", c.get("text", "")[:40])
+                        if cid not in seen_ids:
+                            seen_ids.add(cid)
+                            unique_chunks.append(c)
+                except Exception:
+                    pass
 
         if not unique_chunks:
             return {

@@ -5,7 +5,7 @@ Orchestrates the complete question-answering workflow:
 User Query -> Semantic Retrieval -> Grounded Prompt Construction -> LLM Generation -> Answer with Verified Citations.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.retriever import Retriever, get_retriever, InvalidQueryError, RetrievalError
 from src.llm_service import LLMService, LLMError, APIKeyMissingError
@@ -62,35 +62,34 @@ class RAGPipeline:
         top_k: int = 5,
         document_id: Optional[str] = None,
         min_similarity: Optional[float] = None,
+        conversation_history: Optional[Union[List[Tuple[str, str]], List[Dict[str, str]]]] = None,
+        filter_doc_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
-        Execute the complete RAG question-answering workflow.
+        Execute the complete RAG question-answering workflow with conversational memory.
 
         Steps:
         1. Validate query string.
-        2. Retrieve top-k semantically relevant chunks from ChromaDB.
-        3. If no relevant chunks are found, return an explicit 'insufficient information' message.
-        4. Construct structured context passages with source paper titles and page numbers.
-        5. Invoke the LLM with grounded instructions.
-        6. Extract deduplicated source citations.
-        7. Return the grounded answer, citations, and retrieved passages.
+        2. Format conversational history for context-aware multi-turn comprehension.
+        3. Formulate retrieval query (contextualizing short follow-up questions).
+        4. Retrieve top-k semantically relevant chunks from ChromaDB.
+        5. If no relevant chunks are found, return an explicit 'insufficient information' message.
+        6. Construct structured context passages with source paper titles and page numbers.
+        7. Invoke the LLM with grounded instructions and conversation history.
+        8. Extract deduplicated source citations.
+        9. Return the grounded answer, citations, and retrieved passages.
 
         Args:
             query (str): The research question asked by the user.
             top_k (int): Number of context chunks to retrieve. Default: 5.
             document_id (Optional[str]): Optional paper filter to narrow context to a single document.
             min_similarity (Optional[float]): Optional threshold to exclude weak matches.
+            conversation_history (Optional[Union[List[Tuple[str, str]], List[Dict[str, str]]]]):
+                Recent conversation history tuples (role, message) or dicts.
+            filter_doc_ids (Optional[List[str]]): Optional list of paper IDs to restrict search.
 
         Returns:
-            Dict[str, Any]: Detailed response dictionary containing:
-                - query: Original user question.
-                - answer: Grounded LLM response text.
-                - citations: Deduplicated list of source citations.
-                - citations_markdown: Pre-formatted markdown citation list.
-                - retrieved_chunks: Full metadata-preserved context passages.
-                - has_context: Boolean indicating whether context was retrieved.
-                - provider: Active LLM provider name.
-                - model: Active LLM model identifier.
+            Dict[str, Any]: Detailed response dictionary.
 
         Raises:
             InvalidQueryError: If query is empty or whitespace.
@@ -103,15 +102,59 @@ class RAGPipeline:
 
         clean_query = query.strip()
 
-        # 2. Retrieve relevant context passages
-        retrieved_chunks = self.retriever.retrieve(
-            query=clean_query,
-            top_k=top_k,
-            document_id=document_id,
-            min_similarity=min_similarity,
-        )
+        # 2. Parse and format recent conversation history
+        history_lines: List[str] = []
+        last_user_query = ""
+        if conversation_history:
+            for item in conversation_history[-6:]:
+                if isinstance(item, tuple) and len(item) == 2:
+                    r, c = item
+                    r_clean = "User" if str(r).lower() in ("user", "human") else "Assistant"
+                    history_lines.append(f"{r_clean}: {c}")
+                    if r_clean == "User":
+                        last_user_query = str(c)
+                elif isinstance(item, dict):
+                    r = item.get("role", "user")
+                    c = item.get("content", "")
+                    r_clean = "User" if str(r).lower() in ("user", "human") else "Assistant"
+                    history_lines.append(f"{r_clean}: {c}")
+                    if r_clean == "User":
+                        last_user_query = str(c)
 
-        # 3. Handle zero-context scenario
+        # 3. Contextualize retrieval query for brief follow-up questions
+        search_query = clean_query
+        words = clean_query.split()
+        is_short_followup = len(words) <= 4 or any(
+            pronoun in clean_query.lower() for pronoun in ("it", "this", "that", "its", "they", "them", "second", "third", "first")
+        )
+        if is_short_followup and last_user_query:
+            search_query = f"{last_user_query} {clean_query}"
+
+        # 4. Retrieve relevant context passages
+        retrieve_kwargs = {
+            "query": search_query,
+            "top_k": top_k,
+            "document_id": document_id,
+            "min_similarity": min_similarity,
+        }
+        if filter_doc_ids is not None:
+            retrieve_kwargs["filter_doc_ids"] = filter_doc_ids
+
+        retrieved_chunks = self.retriever.retrieve(**retrieve_kwargs)
+
+        # Fallback if augmented query yielded no chunks, try raw query
+        if not retrieved_chunks and search_query != clean_query:
+            fallback_kwargs = {
+                "query": clean_query,
+                "top_k": top_k,
+                "document_id": document_id,
+                "min_similarity": min_similarity,
+            }
+            if filter_doc_ids is not None:
+                fallback_kwargs["filter_doc_ids"] = filter_doc_ids
+            retrieved_chunks = self.retriever.retrieve(**fallback_kwargs)
+
+        # 5. Handle zero-context scenario
         if not retrieved_chunks:
             return {
                 "query": clean_query,
@@ -124,25 +167,35 @@ class RAGPipeline:
                 "model": self.llm_service.model,
             }
 
-        # 4. Construct context prompt
+        # 6. Construct context prompt with conversation history
         context_block = build_rag_context(retrieved_chunks)
 
+        history_prompt_section = ""
+        if history_lines:
+            history_prompt_section = (
+                f"Recent Conversation Context:\n"
+                + "\n".join(history_lines)
+                + "\n\n"
+            )
+
         user_prompt = (
+            f"{history_prompt_section}"
             f"Context Passages from Uploaded Research Paper(s):\n"
             f"{context_block}\n\n"
             f"User Question:\n{clean_query}\n\n"
             f"Instructions:\n"
-            f"Provide a direct, factual answer based strictly on the context above. "
-            f"Include in-text citations specifying the paper title and page number for every fact."
+            f"Provide a comprehensive, factual, and academically rigorous answer based on the context passages above. "
+            f"If the question is a follow-up, use the recent conversation history to provide a coherent continuation. "
+            f"Include verifiable in-text citations specifying the exact paper title and page number for every stated fact (e.g. [Paper Title, Page X])."
         )
 
-        # 5. Generate grounded answer via LLM
+        # 7. Generate grounded answer via LLM
         raw_answer = self.llm_service.generate(
             prompt=user_prompt,
             system_prompt=self.system_prompt,
         )
 
-        # 6. Extract deduplicated citations
+        # 8. Extract deduplicated citations
         citations = extract_citations(retrieved_chunks)
         citations_md = format_citations_markdown(citations)
 

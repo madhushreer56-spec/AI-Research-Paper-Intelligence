@@ -274,6 +274,7 @@ class PaperComparator:
             "citations": citations,
             "citations_markdown": citations_md,
             "markdown_report": markdown_report,
+            "markdown_export": markdown_report,
             "provider": self.llm_service.provider,
             "model": self.llm_service.model,
         }

@@ -419,12 +419,14 @@ class PaperSummarizer:
         Execute fast, unified single-call summarization across the 8 dimensions.
         Aggregates representative context passages across the paper.
         """
-        # Retrieve key passages using multi-query aggregation
+        # Retrieve key passages using comprehensive multi-query aggregation across paper sections
         core_queries = [
-            "Abstract, introduction, research problem, and main objective.",
-            "Proposed methodology, framework architecture, and mathematical algorithms.",
-            "Datasets, experimental setup, hyperparameters, and benchmark results.",
-            "Key findings, contributions, limitations, and future scope.",
+            "Abstract, introduction, core research problem, motivation, and primary objectives.",
+            "Proposed methodology, framework architecture, models, algorithms, and technical workflow.",
+            "Benchmark datasets, corpus description, data preprocessing, and experimental setup.",
+            "Quantitative results, empirical performance metrics, baseline comparisons, and findings.",
+            "Primary scientific contributions, practical novelties, and key takeaways.",
+            "Acknowledged limitations, computational constraints, failure cases, and future research scope.",
         ]
 
         aggregated_chunks: List[Dict[str, Any]] = []
@@ -433,7 +435,7 @@ class PaperSummarizer:
         for q in core_queries:
             sub_chunks = self.retriever.retrieve(
                 query=q,
-                top_k=3,
+                top_k=4,
                 document_id=document_id,
             )
             for c in sub_chunks:
@@ -446,7 +448,7 @@ class PaperSummarizer:
             # Fallback check: if multi-query yielded nothing, try broad query
             aggregated_chunks = self.retriever.retrieve(
                 query=paper_title,
-                top_k=8,
+                top_k=10,
                 document_id=document_id,
             )
 
@@ -492,8 +494,11 @@ class PaperSummarizer:
             f"For each dimension, output:\n"
             f"#### <Dimension Title>\n"
             f"[Detailed evidence-grounded summary with in-text page citations e.g. [{paper_title}, Page X]. "
-            f"If not mentioned in context, write 'Not explicitly stated in the retrieved passages of this paper.']\n\n"
-            f"Strict Grounding: Never fabricate details, datasets, or limitations."
+            f"If the paper does not use standard ML datasets/models (e.g. security, system, or theoretical analysis), describe the evaluated software components, libraries, frameworks, testbeds, or artifacts studied. "
+            f"For limitations and future scope, synthesize author-acknowledged constraints, hardware barriers, assumptions, and open research questions. "
+            f"Distinguish between explicitly stated details and reasonable domain interpretations based on context. "
+            f"Only write 'Not explicitly stated in the retrieved passages of this paper' if the topic is completely absent from the paper.]\n\n"
+            f"Strict Grounding: Cite exact page numbers for every key fact."
         )
 
         response_text = self.llm_service.generate(
@@ -564,10 +569,12 @@ class PaperSummarizer:
                 else:
                     content = "Not explicitly stated in the retrieved passages of this paper."
 
-            dimensions_dict[dim_title] = {
+            dim_dict = {
                 "content": content,
-                "has_context": "Not explicitly stated" not in content,
+                "summary": content,
+                "has_context": "not explicitly stated" not in content.lower(),
             }
+            dimensions_dict[dim_title] = dim_dict
 
         return {
             "overall_summary": overall_summary,
