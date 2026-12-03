@@ -13,7 +13,13 @@ from typing import Any, Dict, List, Optional
 
 from src.llm_service import LLMError, LLMService
 from src.retriever import Retriever, get_retriever
-from utils.citations import build_rag_context, extract_citations, format_citations_markdown
+from utils.citations import (
+    build_rag_context,
+    collect_broad_paper_chunks,
+    extract_citations,
+    filter_non_reference_chunks,
+    format_citations_markdown,
+)
 
 
 class ResearchToolsError(Exception):
@@ -68,57 +74,40 @@ class ResearchToolsEngine:
             "limitations challenges research gaps future work",
         ]
 
-        aggregated_chunks = []
-        for q in queries:
-            try:
-                chunks = self.retriever.retrieve(
-                    query=q,
-                    top_k=6,
-                    filter_doc_ids=doc_ids,
-                    min_similarity=0.1,
-                )
-                aggregated_chunks.extend(chunks)
-            except Exception:
-                continue
-
-        # Ensure representation from each specific paper
+        # Retrieve representative non-reference chunks fairly for EVERY document
+        per_paper_budget = max(3, min(6, 12 // len(doc_ids)))
+        per_paper_chunks: List[List[Dict[str, Any]]] = []
         for d_id in doc_ids:
-            try:
-                p_chunks = self.retriever.retrieve(
-                    query="overview methodology results contributions limitations",
-                    top_k=4,
-                    document_id=d_id,
-                    min_similarity=0.1,
-                )
-                aggregated_chunks.extend(p_chunks)
-            except Exception:
-                continue
-
-        # Deduplicate chunks
-        seen_ids = set()
-        unique_chunks = []
-        for c in aggregated_chunks:
-            cid = c.get("chunk_id", c.get("text", "")[:40])
-            if cid not in seen_ids:
-                seen_ids.add(cid)
-                unique_chunks.append(c)
-
-        if not unique_chunks:
-            # Fallback: broad collection retrieval without query threshold
-            for d_id in doc_ids:
+            p_chunks = collect_broad_paper_chunks(
+                retriever=self.retriever,
+                document_id=d_id,
+                queries=queries,
+                per_query_k=3,
+                max_chunks=per_paper_budget,
+            )
+            if not p_chunks:
                 try:
                     p_chunks = self.retriever.retrieve(
-                        query="research paper",
-                        top_k=5,
+                        query="research paper overview methodology results",
+                        top_k=4,
                         document_id=d_id,
                     )
-                    for c in p_chunks:
-                        cid = c.get("chunk_id", c.get("text", "")[:40])
-                        if cid not in seen_ids:
-                            seen_ids.add(cid)
-                            unique_chunks.append(c)
                 except Exception:
-                    pass
+                    p_chunks = []
+            per_paper_chunks.append(p_chunks)
+
+        # Interleave round-robin across papers so every paper is thoroughly represented
+        seen_ids = set()
+        unique_chunks: List[Dict[str, Any]] = []
+        max_len = max((len(lst) for lst in per_paper_chunks), default=0)
+        for i in range(max_len):
+            for lst in per_paper_chunks:
+                if i < len(lst):
+                    c = lst[i]
+                    cid = c.get("chunk_id", c.get("text", "")[:40])
+                    if cid not in seen_ids:
+                        seen_ids.add(cid)
+                        unique_chunks.append(c)
 
         if not unique_chunks:
             return {
@@ -127,17 +116,19 @@ class ResearchToolsEngine:
                 "doc_ids": doc_ids,
             }
 
-        context_str = build_rag_context(unique_chunks[:16])
+        selected_chunks = unique_chunks[:12]
+        context_str = build_rag_context(selected_chunks)
 
         system_prompt = (
             "You are a distinguished academic researcher and literature review author. "
             "Your task is to synthesize a formal, objective, and deeply grounded Literature Review "
-            "based STRICTLY on the provided research paper passages.\n\n"
+            "covering ALL uploaded research papers presented in the passages below.\n\n"
             "MANDATORY REQUIREMENTS:\n"
-            "1. Grounding: Only make claims supported by the passages. Never invent authors, papers, or dates.\n"
-            "2. Citations: Cite claims explicitly using [Paper Title, Page N].\n"
-            "3. Structure: Follow the exact 8-part academic structure specified.\n"
-            "4. Missing Info: If any section lacks details in the context, explicitly write 'Not explicitly covered in the analyzed literature.'"
+            "1. Multi-Paper Coverage: Discuss EVERY paper present in the context passages, synthesizing themes, similarities, differences, and cross-paper gaps.\n"
+            "2. Grounding: Only make claims supported by the passages. Never invent authors, papers, or dates.\n"
+            "3. Citations: Cite claims explicitly using standard square brackets [Paper Title, Page N]. Never cite internal 'Passage N' labels or use 【】 brackets.\n"
+            "4. Structure: Follow the exact 8-part academic structure specified.\n"
+            "5. Missing Info: If a detail is absent from the context, explicitly write 'Not explicitly covered in the analyzed literature.'"
         )
 
         topic_note = f"Specific Focus: {topic_focus}\n" if topic_focus else ""
@@ -176,7 +167,7 @@ CONTEXT PASSAGES:
 {context_str}
 """
         response_text = self.llm_service.generate(prompt=prompt, system_prompt=system_prompt)
-        citations = extract_citations(unique_chunks[:16])
+        citations = extract_citations(selected_chunks)
 
         return {
             "review_markdown": response_text,
@@ -202,26 +193,13 @@ CONTEXT PASSAGES:
             "inputs outputs training pipeline data flow",
         ]
 
-        chunks = []
-        for q in queries:
-            try:
-                retrieved = self.retriever.retrieve(
-                    query=q,
-                    top_k=4,
-                    filter_doc_ids=[doc_id],
-                    min_similarity=0.25,
-                )
-                chunks.extend(retrieved)
-            except Exception:
-                continue
-
-        seen = set()
-        unique_chunks = []
-        for c in chunks:
-            cid = c.get("chunk_id", c.get("text", "")[:40])
-            if cid not in seen:
-                seen.add(cid)
-                unique_chunks.append(c)
+        unique_chunks = collect_broad_paper_chunks(
+            retriever=self.retriever,
+            document_id=doc_id,
+            queries=queries,
+            per_query_k=4,
+            max_chunks=10,
+        )
 
         if not unique_chunks:
             return {
@@ -230,10 +208,10 @@ CONTEXT PASSAGES:
                 "doc_id": doc_id,
             }
 
-        context_str = build_rag_context(unique_chunks[:10])
+        context_str = build_rag_context(unique_chunks)
 
         style_instruction = (
-            "Explain in clear, intuitive, beginner-friendly terms with real-world analogies while preserving technical truth."
+            "Explain in clear, intuitive terms with concrete examples while preserving technical accuracy."
             if beginner_friendly
             else "Provide an in-depth, rigorous scientific breakdown suitable for researchers and engineers."
         )
@@ -241,7 +219,7 @@ CONTEXT PASSAGES:
         system_prompt = (
             "You are an expert AI professor specializing in research paper methodologies. "
             f"{style_instruction} "
-            "Rely strictly on the provided context passages. Do not hallucinate mechanisms or algorithms."
+            "Rely strictly on the provided context passages. Cite facts using [Paper Title, Page N] and NEVER reference 'Passage N'."
         )
 
         prompt = f"""Explain the methodology of the research paper in structured detail based ONLY on the context below.
@@ -338,19 +316,15 @@ CONTEXT PASSAGES:
         prompt = f"""Generate a {num_questions}-question Research Comprehension Quiz based on the passages below.
 
 Include a balanced mix:
-- 3 Multiple Choice Questions (with options A, B, C, D, followed by the correct answer in an expandable spoiler block)
-- 2 Conceptual / Short-Answer Comprehension Questions (with model answers and explanations)
+- 3 Multiple Choice Questions (with options A, B, C, D)
+- 2 Conceptual / Short-Answer Comprehension Questions
 
-FORMAT EACH QUESTION CLEARLY:
+FORMAT EACH QUESTION CLEARLY IN MARKDOWN (do NOT use HTML <details> tags and do NOT write 'Passage N'):
 ### Question N: [Question text]
 (For MCQs: list options A, B, C, D)
 
-<details>
-<summary>💡 View Answer & Explanation</summary>
-
-**Correct Answer:** [Answer]
-**Explanation:** [Why this is correct based on the paper, citing the page number]
-</details>
+> **Answer:** [Correct answer]  
+> **Explanation:** [Concise explanation citing [Paper Title, Page N]]
 
 ---
 CONTEXT PASSAGES:

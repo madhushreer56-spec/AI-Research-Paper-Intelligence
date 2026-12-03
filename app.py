@@ -102,23 +102,42 @@ st.markdown(
     }
     
     /* Attachment Chip */
+    .paper-chips-wrap {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+    }
     .paper-chip {
         display: inline-flex;
         align-items: center;
+        max-width: 100%;
         background-color: #1e293b;
         border: 1px solid #334155;
         border-radius: 8px;
         padding: 6px 12px;
-        margin-right: 8px;
-        margin-bottom: 8px;
-        font-size: 0.85rem;
+        font-size: 0.84rem;
         color: #e2e8f0;
+        gap: 8px;
+    }
+    .paper-chip-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 340px;
     }
     .paper-chip-ready {
         color: #4ade80;
         font-size: 0.72rem;
         font-weight: 600;
-        margin-left: 8px;
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
+
+    /* Prevent ellipsis clipping on Research Tools buttons */
+    div[data-testid="stButton"] > button p {
+        font-size: 0.88rem;
+        white-space: nowrap;
     }
     
     /* Action Card */
@@ -219,10 +238,19 @@ if "conversation_id" not in st.session_state:
     if recent_convs:
         st.session_state.conversation_id = recent_convs[0]["id"]
     else:
-        st.session_state.conversation_id = conv_store.create_conversation(title="Research Chat")
+        st.session_state.conversation_id = conv_store.create_conversation(title="New Research Chat")
 
 if "active_query_action" not in st.session_state:
     st.session_state.active_query_action = None
+
+if "selected_focus_doc_id" not in st.session_state:
+    st.session_state.selected_focus_doc_id = (
+        next(iter(document_registry.keys())) if document_registry else None
+    )
+elif document_registry and st.session_state.selected_focus_doc_id not in document_registry:
+    st.session_state.selected_focus_doc_id = next(iter(document_registry.keys()))
+elif not document_registry:
+    st.session_state.selected_focus_doc_id = None
 
 # -----------------------------------------------------------------------------
 # 4. Left Sidebar (Branding, Chats, Uploaded Papers, Settings)
@@ -243,28 +271,30 @@ with st.sidebar:
 
     st.markdown("---")
 
-    # Recent Conversations Section
+    # Recent Conversations Section (ChatGPT-style clickable session list)
     st.markdown("##### 💬 Recent Conversations")
     conversations = conv_store.list_conversations()
 
     if conversations:
-        conv_titles = {c["id"]: c["title"] for c in conversations}
-        current_idx = 0
-        conv_id_list = list(conv_titles.keys())
-        if st.session_state.conversation_id in conv_id_list:
-            current_idx = conv_id_list.index(st.session_state.conversation_id)
+        valid_ids = {c["id"] for c in conversations}
+        if st.session_state.conversation_id not in valid_ids:
+            st.session_state.conversation_id = conversations[0]["id"]
 
-        selected_conv_id = st.selectbox(
-            "Select Chat Session",
-            options=conv_id_list,
-            format_func=lambda x: conv_titles.get(x, "Untitled Chat"),
-            index=current_idx,
-            label_visibility="collapsed",
-        )
-
-        if selected_conv_id != st.session_state.conversation_id:
-            st.session_state.conversation_id = selected_conv_id
-            st.rerun()
+        for c in conversations[:10]:
+            cid = c["id"]
+            is_active = cid == st.session_state.conversation_id
+            label_title = c["title"] if len(c["title"]) <= 30 else c["title"][:28] + "…"
+            btn_label = f"💬 {label_title}"
+            if st.button(
+                btn_label,
+                key=f"nav_conv_{cid}",
+                use_container_width=True,
+                type="primary" if is_active else "secondary",
+            ):
+                if not is_active:
+                    st.session_state.conversation_id = cid
+                    st.session_state.active_query_action = None
+                    st.rerun()
 
         # Rename & Delete Conversation
         with st.expander("⚙️ Manage Active Chat", expanded=False):
@@ -279,7 +309,8 @@ with st.sidebar:
             if st.button("🗑️ Delete Chat", use_container_width=True):
                 conv_store.delete_conversation(st.session_state.conversation_id)
                 rem = conv_store.list_conversations()
-                st.session_state.conversation_id = rem[0]["id"] if rem else conv_store.create_conversation("New Chat")
+                next_id = rem[0]["id"] if rem else conv_store.create_conversation("New Research Chat")
+                st.session_state.conversation_id = next_id
                 st.rerun()
     else:
         st.caption("No conversations yet.")
@@ -392,14 +423,30 @@ if uploaded_files:
         sync_document_registry()
         st.rerun()
 
-# Display uploaded papers as small attachment chips
+# Display uploaded papers as wrapped attachment chips (prevent horizontal overflow)
 if document_registry:
-    chips_html = '<div style="margin-bottom: 15px;">'
+    chips_html = '<div class="paper-chips-wrap">'
     for p_id, p in document_registry.items():
         title = p.get("paper_title", "Untitled")
-        chips_html += f'<span class="paper-chip">📄 {title} <span class="paper-chip-ready">● Ready</span></span>'
+        chips_html += (
+            f'<span class="paper-chip" title="{title}">'
+            f'<span class="paper-chip-title">📄 {title}</span>'
+            f'<span class="paper-chip-ready">● Ready</span>'
+            f'</span>'
+        )
     chips_html += '</div>'
     st.markdown(chips_html, unsafe_allow_html=True)
+
+    # Clean single-paper focus selector when multiple papers are loaded
+    if total_indexed_papers >= 2:
+        doc_id_opts = list(document_registry.keys())
+        st.selectbox(
+            "Active Paper for Single-Paper Summary / Methodology",
+            options=doc_id_opts,
+            format_func=lambda d: f"📄 {document_registry[d].get('paper_title', d)}",
+            key="selected_focus_doc_id",
+            help="Select which paper to target for Summarize Paper or Methodology tools. Compare, Literature Review, Research Gaps, and Chat automatically inspect all uploaded papers.",
+        )
 
 # -----------------------------------------------------------------------------
 # 7. Research Action Bar (Instant Academic Commands)
@@ -407,26 +454,26 @@ if document_registry:
 st.markdown("##### 🔬 Research Tools")
 col_a1, col_a2, col_a3, col_a4 = st.columns(4)
 with col_a1:
-    if st.button("📑 Summarize Paper", use_container_width=True, help="Generate a comprehensive 8-dimension structured academic summary"):
+    if st.button("📑 Summarize", use_container_width=True, help="Generate a comprehensive structured academic summary for the active paper"):
         st.session_state.active_query_action = "summarize"
     if st.button("🔬 Methodology", use_container_width=True, help="Examine mathematical formulation, algorithms, and technical pipeline"):
         st.session_state.active_query_action = "methodology"
 with col_a2:
     compare_disabled = total_indexed_papers < 2
     compare_help = "Side-by-side comparative matrix across uploaded papers" if not compare_disabled else "Upload at least 2 papers to enable comparison"
-    if st.button("⚖️ Compare Papers", use_container_width=True, disabled=compare_disabled, help=compare_help):
+    if st.button("⚖️ Compare", use_container_width=True, disabled=compare_disabled, help=compare_help):
         st.session_state.active_query_action = "compare"
-    if st.button("🔍 Find Research Gaps", use_container_width=True, help="Uncover author limitations, challenges, and unexplored opportunities"):
+    if st.button("🔍 Gaps", use_container_width=True, help="Uncover author limitations, challenges, and unexplored research gaps"):
         st.session_state.active_query_action = "gaps"
 with col_a3:
-    if st.button("📖 Literature Review", use_container_width=True, help="Formal 8-part academic literature review across papers"):
+    if st.button("📖 Lit Review", use_container_width=True, help="Formal 8-part academic literature review across all uploaded papers"):
         st.session_state.active_query_action = "lit_review"
-    if st.button("💡 Key Findings", use_container_width=True, help="Extract core empirical findings, benchmarks, and novel contributions"):
+    if st.button("💡 Findings", use_container_width=True, help="Extract core empirical findings, benchmarks, and novel contributions"):
         st.session_state.active_query_action = "findings"
 with col_a4:
-    if st.button("📘 Explain Simply", use_container_width=True, help="Intuitive beginner-friendly explanation without complex jargon"):
+    if st.button("📘 Plain Guide", use_container_width=True, help="Clear conceptual explanation of the active paper's methodology"):
         st.session_state.active_query_action = "explain_simply"
-    if st.button("🎯 Research Quiz", use_container_width=True, help="Interactive self-assessment quiz with answers and explanations"):
+    if st.button("🎯 Quiz", use_container_width=True, help="Interactive self-assessment quiz with answers and explanations"):
         st.session_state.active_query_action = "quiz"
 
 st.markdown("---")
@@ -454,24 +501,24 @@ if not messages and not st.session_state.active_query_action:
     st.markdown("##### 💡 Suggested Research Inquiries")
     col_p1, col_p2, col_p3 = st.columns(3)
     with col_p1:
-        if st.button("📘 Explain paper in simple terms\n\nHigh-level conceptual breakdown for non-specialists", use_container_width=True):
-            st.session_state.active_query_action = "explain_simply"
+        if st.button("📑 Summarize Paper", use_container_width=True, help="Generate a structured academic summary"):
+            st.session_state.active_query_action = "summarize"
             st.rerun()
-        if st.button("🔬 What methodology is used?\n\nExamine proposed frameworks and algorithms", use_container_width=True):
+        if st.button("🔬 Examine Methodology", use_container_width=True, help="Examine proposed frameworks and algorithms"):
             st.session_state.active_query_action = "methodology"
             st.rerun()
     with col_p2:
-        if st.button("📊 What are the main findings?\n\nKey experimental results and contributions", use_container_width=True):
+        if st.button("📊 Main Findings", use_container_width=True, help="Key experimental results and contributions"):
             st.session_state.active_query_action = "findings"
             st.rerun()
-        if st.button("⚠️ Identify limitations & gaps\n\nExamine author constraints and unexplored areas", use_container_width=True):
+        if st.button("⚠️ Limitations & Gaps", use_container_width=True, help="Examine author constraints and unexplored areas"):
             st.session_state.active_query_action = "gaps"
             st.rerun()
     with col_p3:
-        if st.button("⚖️ Compare my uploaded papers\n\nSynthesize methodological trade-offs across documents", use_container_width=True, disabled=total_indexed_papers < 2):
+        if st.button("⚖️ Compare Papers", use_container_width=True, disabled=total_indexed_papers < 2, help="Synthesize methodological trade-offs across documents"):
             st.session_state.active_query_action = "compare"
             st.rerun()
-        if st.button("📖 Prepare a literature review\n\nFormal academic synthesis with in-text citations", use_container_width=True):
+        if st.button("📖 Literature Review", use_container_width=True, help="Formal academic synthesis with in-text citations"):
             st.session_state.active_query_action = "lit_review"
             st.rerun()
 
@@ -486,11 +533,14 @@ for msg in messages:
             citations = msg.get("citations", [])
             if citations:
                 with st.expander(f"📚 Verifiable Source Citations ({len(citations)})", expanded=False):
-                    for cit in citations:
+                    for idx, cit in enumerate(citations, start=1):
                         score_pct = f"{cit.get('similarity_score', 0) * 100:.1f}%"
                         title = cit.get("paper_title", "Unknown Paper")
                         page = cit.get("page_number", "?")
-                        st.markdown(f"**[{cit.get('citation_id', '•')}] {title} — Page {page}** `Relevance: {score_pct}`")
+                        cit_num = cit.get("citation_id") or idx
+                        st.markdown(
+                            f"**[{cit_num}] {title}** — Page {page} &nbsp;`Relevance: {score_pct}`"
+                        )
                         snippet = cit.get("snippet", "")
                         if snippet:
                             st.caption(f"_{snippet}_")
@@ -510,7 +560,11 @@ if active_action:
         st.warning("⚠️ Please upload at least one research paper above to perform research analysis.")
     else:
         doc_ids = list(document_registry.keys())
-        primary_doc_id = doc_ids[0]
+        primary_doc_id = (
+            st.session_state.selected_focus_doc_id
+            if st.session_state.selected_focus_doc_id in document_registry
+            else doc_ids[0]
+        )
         primary_title = document_registry[primary_doc_id].get("paper_title", "Research Paper")
 
         if active_action == "summarize":
@@ -555,7 +609,22 @@ if query_to_process:
                 try:
                     q_lower = query_to_process.lower()
                     doc_ids = list(document_registry.keys())
-                    primary_doc_id = doc_ids[0]
+                    primary_doc_id = (
+                        st.session_state.selected_focus_doc_id
+                        if st.session_state.selected_focus_doc_id in document_registry
+                        else doc_ids[0]
+                    )
+
+                    # Detect if the user named a specific paper in their prompt
+                    target_doc_id = primary_doc_id
+                    for d_id, d_info in document_registry.items():
+                        title_words = [
+                            w for w in d_info.get("paper_title", "").lower().replace(".pdf", "").replace("_", " ").replace("-", " ").split()
+                            if len(w) >= 5
+                        ]
+                        if sum(1 for w in title_words if w in q_lower) >= 2:
+                            target_doc_id = d_id
+                            break
 
                     # Branch to specialized high-level engines if applicable
                     if ("compare" in q_lower or active_action == "compare") and len(doc_ids) >= 2:
@@ -580,8 +649,8 @@ if query_to_process:
                         answer_text = lit_res.get("review_markdown", "")
                         citations = lit_res.get("citations", [])
 
-                    elif "explain simply" in q_lower or "beginner" in q_lower or active_action == "explain_simply":
-                        meth_res = research_tools.explain_methodology(primary_doc_id, beginner_friendly=True)
+                    elif "explain simply" in q_lower or active_action == "explain_simply":
+                        meth_res = research_tools.explain_methodology(target_doc_id, beginner_friendly=True)
                         answer_text = meth_res.get("explanation_markdown", "")
                         citations = meth_res.get("citations", [])
 
@@ -590,9 +659,14 @@ if query_to_process:
                         answer_text = quiz_res.get("quiz_markdown", "")
                         citations = quiz_res.get("citations", [])
 
-                    elif "structured summary" in q_lower or active_action == "summarize":
-                        sum_res = summarizer.summarize_paper(primary_doc_id)
-                        answer_text = f"### 🎯 Executive Summary\n{sum_res.get('overall_summary', '')}\n\n"
+                    elif (
+                        "structured summary" in q_lower
+                        or active_action == "summarize"
+                        or ("summarize" in q_lower and len(doc_ids) >= 1)
+                    ):
+                        target_title = document_registry[target_doc_id].get("paper_title", "Research Paper")
+                        sum_res = summarizer.summarize_paper(target_doc_id, paper_title=target_title)
+                        answer_text = f"### 🎯 Executive Summary — *{target_title}*\n{sum_res.get('overall_summary', '')}\n\n"
                         dims = sum_res.get("dimensions", {})
                         for k, cfg in CANONICAL_DIMENSIONS.items():
                             dim_title = cfg["title"]
@@ -600,26 +674,34 @@ if query_to_process:
                             content = (
                                 dim_info.get("content")
                                 or dim_info.get("summary")
-                                or "Not explicitly stated in the paper."
+                                or "Not explicitly stated in the retrieved passages of this paper."
                             )
                             answer_text += f"#### 📌 {dim_title}\n{content}\n\n"
                         citations = sum_res.get("citations", [])
 
                     elif active_action == "methodology":
-                        meth_res = research_tools.explain_methodology(primary_doc_id, beginner_friendly=False)
+                        meth_res = research_tools.explain_methodology(target_doc_id, beginner_friendly=False)
                         answer_text = meth_res.get("explanation_markdown", "")
                         citations = meth_res.get("citations", [])
 
                     elif active_action == "gaps":
-                        gaps_res = insights_engine.generate_insights(doc_ids)
-                        answer_text = gaps_res.get("markdown_report", "")
-                        citations = gaps_res.get("citations", [])
+                        if len(doc_ids) >= 2:
+                            gaps_res = insights_engine.generate_insights(doc_ids)
+                            answer_text = gaps_res.get("markdown_report", "")
+                            citations = gaps_res.get("citations", [])
+                        else:
+                            gaps_rag = rag_pipeline.answer_question(
+                                query="What are the author-acknowledged limitations, methodological constraints, and future research directions or gaps?",
+                                document_id=target_doc_id,
+                            )
+                            answer_text = gaps_rag.get("answer", "")
+                            citations = gaps_rag.get("citations", [])
 
                     elif active_action == "findings":
                         rag_response = rag_pipeline.answer_question(
                             query="What are the primary scientific findings, empirical benchmark results, and novel contributions established in this research?",
                             filter_doc_ids=doc_ids if len(doc_ids) > 1 else None,
-                            document_id=primary_doc_id if len(doc_ids) == 1 else None,
+                            document_id=target_doc_id if len(doc_ids) == 1 else None,
                         )
                         answer_text = rag_response.get("answer", "")
                         citations = rag_response.get("citations", [])
@@ -633,7 +715,7 @@ if query_to_process:
                             query=query_to_process,
                             conversation_history=history_tuples,
                             filter_doc_ids=doc_ids if len(doc_ids) > 1 else None,
-                            document_id=primary_doc_id if len(doc_ids) == 1 else None,
+                            document_id=target_doc_id if len(doc_ids) == 1 else None,
                         )
                         answer_text = rag_response.get("answer", "")
                         citations = rag_response.get("citations", [])

@@ -16,7 +16,12 @@ import re
 
 from src.retriever import Retriever, get_retriever, RetrievalError
 from src.llm_service import LLMService, LLMError, APIKeyMissingError
-from utils.citations import extract_citations, format_citations_markdown, build_rag_context
+from utils.citations import (
+    build_rag_context,
+    collect_broad_paper_chunks,
+    extract_citations,
+    format_citations_markdown,
+)
 
 
 # -----------------------------------------------------------------------------
@@ -180,22 +185,16 @@ class ResearchInsightsEngine:
         per_paper_data: Dict[str, Dict[str, Any]] = {}
         all_retrieved_chunks: List[Dict[str, Any]] = []
 
+        per_paper_budget = max(3, min(5, 10 // len(unique_ids)))
         for doc_id in unique_ids:
             title = resolved_titles[doc_id]
-            paper_chunks: List[Dict[str, Any]] = []
-            seen_cids = set()
-
-            for topic, query_str in self.CORE_TOPIC_QUERIES.items():
-                sub_chunks = self.retriever.retrieve(
-                    query=query_str,
-                    top_k=2,
-                    document_id=doc_id,
-                )
-                for c in sub_chunks:
-                    cid = c.get("chunk_id")
-                    if cid and cid not in seen_cids:
-                        seen_cids.add(cid)
-                        paper_chunks.append(c)
+            paper_chunks = collect_broad_paper_chunks(
+                retriever=self.retriever,
+                document_id=doc_id,
+                queries=list(self.CORE_TOPIC_QUERIES.values()),
+                per_query_k=2,
+                max_chunks=per_paper_budget,
+            )
 
             if not paper_chunks:
                 # Fallback broad retrieval

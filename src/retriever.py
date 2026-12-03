@@ -6,10 +6,12 @@ and ChromaDB persistent vector storage to retrieve ranked, page-attributed conte
 """
 
 from typing import Any, Dict, List, Optional
+import re
 import numpy as np
 
 from src.embeddings import EmbeddingService, EmbeddingError
 from src.vector_store import VectorStore, VectorStoreError
+from utils.citations import filter_non_reference_chunks, is_reference_chunk
 
 
 # -----------------------------------------------------------------------------
@@ -169,7 +171,103 @@ class Retriever:
         # Guarantee strict descending order by similarity score
         ranked_results.sort(key=lambda r: r["similarity_score"], reverse=True)
 
+        # Hybrid keyword boost: when querying a specific document on a real VectorStore,
+        # supplement dense retrieval with strong exact-keyword matches (e.g. 'limitations', 'xgboost')
+        if document_id and ranked_results and (min_similarity is None or min_similarity <= 0.5):
+            try:
+                get_chunks_fn = getattr(self.vector_store, "get_document_chunks", None)
+                all_doc_chunks = get_chunks_fn(document_id) if callable(get_chunks_fn) else None
+                if isinstance(all_doc_chunks, list) and all_doc_chunks:
+                    stopwords = {
+                        "what", "which", "where", "when", "that", "this", "these", "those",
+                        "with", "from", "into", "about", "paper", "papers", "research", "study",
+                        "authors", "used", "does", "have", "both", "their", "there", "how",
+                    }
+                    q_terms = {
+                        w for w in re.findall(r"[a-zA-Z0-9]{4,}", query.lower()) if w not in stopwords
+                    }
+                    if q_terms:
+                        # Weight rarer terms much higher than ubiquitous paper-wide words
+                        total_doc_chunks = max(1, len(all_doc_chunks))
+                        expanded_terms = set()
+                        for t in q_terms:
+                            expanded_terms.add(t)
+                            if t.endswith("s") and len(t) > 4:
+                                expanded_terms.add(t[:-1])
+                        term_weights = {}
+                        for t in expanded_terms:
+                            df = sum(1 for ch in all_doc_chunks if t in ch.get("text", "").lower())
+                            if 0 < df < total_doc_chunks * 0.45:
+                                term_weights[t] = 1.0 / df
+
+                        existing_ids = {r["chunk_id"] for r in ranked_results}
+                        lexical_hits = []
+                        for c in all_doc_chunks:
+                            if c["chunk_id"] in existing_ids or is_reference_chunk(c.get("text", "")):
+                                continue
+                            txt_low = c.get("text", "").lower()
+                            score_sum = sum(w for t, w in term_weights.items() if t in txt_low)
+                            if score_sum > 0:
+                                lexical_hits.append((score_sum, c))
+                        lexical_hits.sort(key=lambda x: x[0], reverse=True)
+                        top_score = ranked_results[0]["similarity_score"] if ranked_results else 0.5
+                        for idx, (score_sum, c) in enumerate(lexical_hits[:2]):
+                            if score_sum >= 0.05:
+                                c_copy = dict(c)
+                                c_copy["similarity_score"] = round(max(0.35, top_score - 0.01 * (idx + 1)), 5)
+                                c_copy["distance"] = round(1.0 - c_copy["similarity_score"], 5)
+                                ranked_results.append(c_copy)
+                        ranked_results.sort(key=lambda r: r["similarity_score"], reverse=True)
+                        ranked_results = ranked_results[:effective_top_k]
+            except Exception:
+                pass
+
         return ranked_results
+
+    def retrieve_balanced(
+        self,
+        query: str,
+        doc_ids: List[str],
+        per_doc_k: int = 4,
+        max_total: int = 10,
+        min_similarity: Optional[float] = None,
+        exclude_references: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """
+        Retrieve semantically relevant chunks fairly across multiple documents so a larger paper
+        does not crowd out smaller papers, interleaving chunks in round-robin order.
+        """
+        if not doc_ids:
+            return self.retrieve(query=query, top_k=min(max_total, self.MAX_TOP_K), min_similarity=min_similarity)
+
+        per_doc_lists: List[List[Dict[str, Any]]] = []
+        candidate_k = min(self.MAX_TOP_K, max(per_doc_k + 2, 6))
+
+        for d_id in doc_ids:
+            chunks = self.retrieve(
+                query=query,
+                top_k=candidate_k,
+                document_id=d_id,
+                min_similarity=min_similarity,
+            )
+            if exclude_references:
+                chunks = filter_non_reference_chunks(chunks, query)
+            per_doc_lists.append(chunks[:per_doc_k])
+
+        interleaved: List[Dict[str, Any]] = []
+        seen_cids = set()
+        max_len = max((len(lst) for lst in per_doc_lists), default=0)
+        for i in range(max_len):
+            for lst in per_doc_lists:
+                if i < len(lst):
+                    c = lst[i]
+                    cid = c.get("chunk_id")
+                    if cid not in seen_cids:
+                        seen_cids.add(cid)
+                        interleaved.append(c)
+                        if len(interleaved) >= max_total:
+                            return interleaved
+        return interleaved
 
 
 # -----------------------------------------------------------------------------

@@ -9,7 +9,12 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.retriever import Retriever, get_retriever, InvalidQueryError, RetrievalError
 from src.llm_service import LLMService, LLMError, APIKeyMissingError
-from utils.citations import build_rag_context, extract_citations, format_citations_markdown
+from utils.citations import (
+    build_rag_context,
+    extract_citations,
+    filter_non_reference_chunks,
+    format_citations_markdown,
+)
 
 
 # -----------------------------------------------------------------------------
@@ -19,11 +24,13 @@ DEFAULT_SYSTEM_PROMPT = """You are an expert academic AI Research Assistant spec
 Your objective is to provide precise, objective, and rigorously grounded answers to user questions based ONLY on the provided research paper context passages.
 
 STRICT GROUNDING DIRECTIVES:
-1. Answer the user's question EXCLUSIVELY using the facts, methodologies, and findings explicitly described in the context passages below.
-2. In-text Citations: For every key factual claim, mention the source document title and page number (e.g., [Attention Is All You Need, Page 4]).
+1. Answer the user's question EXCLUSIVELY using the facts, methodologies, metrics, and findings explicitly described in the context passages below.
+2. In-text Citations: Use standard square brackets citing the exact source document title and page number, e.g., [Paper Title, Page 4]. Strictly verify the Page Number from the passage header; NEVER invent or extrapolate a page number (e.g., never cite Page 7 if the paper only has pages up to 6). Do NOT refer to internal passage numbers (never write "Passage 3") and do NOT use 【】 brackets.
 3. Zero Hallucination: Do NOT use prior knowledge, extrapolate speculative conclusions, or invent citations, authors, datasets, or metrics.
-4. Insufficient Context Handling: If the provided passages do NOT contain enough information to answer the question completely and factually, respond with:
-   "I could not find sufficient supporting information in the provided research paper(s) to answer this question."
+4. Partial vs. Missing Context Handling:
+   - Synthesize all relevant facts present in the retrieved passages clearly and thoroughly.
+   - If a multi-part question or multi-paper question is only partially covered (for example, covered in one paper but not the other, or lacking a specific sub-detail), answer the supported parts with citations and explicitly note which sub-detail or paper is not covered in the retrieved passages.
+   - ONLY respond with "I could not find sufficient supporting information in the provided research paper(s) to answer this question." if NONE of the provided passages contain relevant facts for the question.
 5. Academic Tone: Maintain a clear, formal, and concise scientific tone."""
 
 
@@ -59,7 +66,7 @@ class RAGPipeline:
     def answer_question(
         self,
         query: str,
-        top_k: int = 5,
+        top_k: int = 8,
         document_id: Optional[str] = None,
         min_similarity: Optional[float] = None,
         conversation_history: Optional[Union[List[Tuple[str, str]], List[Dict[str, str]]]] = None,
@@ -102,7 +109,7 @@ class RAGPipeline:
 
         clean_query = query.strip()
 
-        # 2. Parse and format recent conversation history
+        # 2. Parse and format recent conversation history (compact to respect token budgets)
         history_lines: List[str] = []
         last_user_query = ""
         if conversation_history:
@@ -110,49 +117,87 @@ class RAGPipeline:
                 if isinstance(item, tuple) and len(item) == 2:
                     r, c = item
                     r_clean = "User" if str(r).lower() in ("user", "human") else "Assistant"
-                    history_lines.append(f"{r_clean}: {c}")
+                    c_str = str(c).strip()
+                    if r_clean == "Assistant" and len(c_str) > 550:
+                        c_str = c_str[:550] + " ... [truncated]"
+                    history_lines.append(f"{r_clean}: {c_str}")
                     if r_clean == "User":
                         last_user_query = str(c)
                 elif isinstance(item, dict):
                     r = item.get("role", "user")
                     c = item.get("content", "")
                     r_clean = "User" if str(r).lower() in ("user", "human") else "Assistant"
-                    history_lines.append(f"{r_clean}: {c}")
+                    c_str = str(c).strip()
+                    if r_clean == "Assistant" and len(c_str) > 550:
+                        c_str = c_str[:550] + " ... [truncated]"
+                    history_lines.append(f"{r_clean}: {c_str}")
                     if r_clean == "User":
                         last_user_query = str(c)
 
         # 3. Contextualize retrieval query for brief follow-up questions
         search_query = clean_query
         words = clean_query.split()
-        is_short_followup = len(words) <= 4 or any(
-            pronoun in clean_query.lower() for pronoun in ("it", "this", "that", "its", "they", "them", "second", "third", "first")
+        is_short_followup = len(words) <= 5 or any(
+            pronoun in clean_query.lower().split()
+            for pronoun in ("it", "this", "that", "its", "they", "them", "their", "these", "those", "same")
         )
         if is_short_followup and last_user_query:
             search_query = f"{last_user_query} {clean_query}"
 
-        # 4. Retrieve relevant context passages
-        retrieve_kwargs = {
-            "query": search_query,
-            "top_k": top_k,
-            "document_id": document_id,
-            "min_similarity": min_similarity,
-        }
-        if filter_doc_ids is not None:
-            retrieve_kwargs["filter_doc_ids"] = filter_doc_ids
-
-        retrieved_chunks = self.retriever.retrieve(**retrieve_kwargs)
-
-        # Fallback if augmented query yielded no chunks, try raw query
-        if not retrieved_chunks and search_query != clean_query:
-            fallback_kwargs = {
-                "query": clean_query,
+        # 4. Retrieve relevant context passages (balanced across papers when multiple docs selected)
+        if (
+            filter_doc_ids
+            and len(filter_doc_ids) > 1
+            and document_id is None
+            and hasattr(self.retriever, "retrieve_balanced")
+        ):
+            per_doc = max(3, min(5, max(top_k, 8) // len(filter_doc_ids) + 1))
+            retrieved_chunks = self.retriever.retrieve_balanced(
+                query=search_query,
+                doc_ids=filter_doc_ids,
+                per_doc_k=per_doc,
+                max_total=max(top_k, 10),
+                min_similarity=min_similarity,
+                exclude_references=True,
+            )
+            if not retrieved_chunks and search_query != clean_query:
+                retrieved_chunks = self.retriever.retrieve_balanced(
+                    query=clean_query,
+                    doc_ids=filter_doc_ids,
+                    per_doc_k=per_doc,
+                    max_total=max(top_k, 10),
+                    min_similarity=min_similarity,
+                    exclude_references=True,
+                )
+        else:
+            retrieve_kwargs = {
+                "query": search_query,
                 "top_k": top_k,
                 "document_id": document_id,
                 "min_similarity": min_similarity,
             }
             if filter_doc_ids is not None:
-                fallback_kwargs["filter_doc_ids"] = filter_doc_ids
-            retrieved_chunks = self.retriever.retrieve(**fallback_kwargs)
+                retrieve_kwargs["filter_doc_ids"] = filter_doc_ids
+
+            retrieved_chunks = self.retriever.retrieve(**retrieve_kwargs)
+
+            # Fallback if augmented query yielded no chunks, try raw query
+            if not retrieved_chunks and search_query != clean_query:
+                fallback_kwargs = {
+                    "query": clean_query,
+                    "top_k": top_k,
+                    "document_id": document_id,
+                    "min_similarity": min_similarity,
+                }
+                if filter_doc_ids is not None:
+                    fallback_kwargs["filter_doc_ids"] = filter_doc_ids
+                retrieved_chunks = self.retriever.retrieve(**fallback_kwargs)
+
+            # Deprioritize pure bibliography chunks when content chunks are available
+            if retrieved_chunks and filter_doc_ids is None and len(retrieved_chunks) > 2:
+                filtered = filter_non_reference_chunks(retrieved_chunks, clean_query)
+                if filtered:
+                    retrieved_chunks = filtered
 
         # 5. Handle zero-context scenario
         if not retrieved_chunks:

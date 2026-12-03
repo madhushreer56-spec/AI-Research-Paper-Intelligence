@@ -40,6 +40,17 @@ def clean_text(text: Optional[str]) -> str:
     # Also specifically strip form feed \x0c inserted by PDF extractors
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
 
+    # 2b. Strip common academic publisher download watermarks (e.g., IEEE Xplore footers)
+    cleaned = re.sub(
+        r"Authorized licensed use limited to:.*?Restrictions apply\.?",
+        "",
+        cleaned,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+    # 2c. Normalize non-breaking spaces/hyphens often emitted by PDF extractors
+    cleaned = cleaned.replace("\u00a0", " ").replace("\u202f", " ").replace("\u2011", "-")
+
     # 3. Fix hyphenated word breaks at line ends common in multi-column research papers
     # Matches a word ending with a hyphen, immediately followed by a newline and the rest of the word
     cleaned = re.sub(r"(\b[a-zA-Z]+)-\n\s*([a-zA-Z]+\b)", r"\1\2", cleaned)

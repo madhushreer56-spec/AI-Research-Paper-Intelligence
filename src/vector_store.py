@@ -269,6 +269,47 @@ class VectorStore:
 
         return formatted_results
 
+    def get_document_chunks(self, document_id: str) -> List[Dict[str, Any]]:
+        """
+        Retrieve all stored chunks for a specific document sorted by (page_number, chunk_index).
+        Enables balanced section/page coverage across Abstract, Methodology, Results, and Conclusions.
+        """
+        if not document_id or not document_id.strip() or self.collection.count() == 0:
+            return []
+
+        try:
+            records = self.collection.get(
+                where={"document_id": document_id.strip()},
+                include=["documents", "metadatas"],
+            )
+        except Exception as exc:
+            raise VectorStoreError(f"Error reading document chunks from ChromaDB: {exc}") from exc
+
+        ids = records.get("ids", [])
+        documents = records.get("documents", [])
+        metadatas = records.get("metadatas", [])
+
+        chunks: List[Dict[str, Any]] = []
+        for i in range(len(ids)):
+            meta = metadatas[i] or {}
+            text = documents[i] or ""
+            chunks.append(
+                {
+                    "chunk_id": str(ids[i]),
+                    "document_id": str(meta.get("document_id", document_id)),
+                    "paper_title": str(meta.get("paper_title", "Untitled Paper")),
+                    "page_number": int(meta.get("page_number", 1)),
+                    "chunk_index": int(meta.get("chunk_index", 1)),
+                    "character_count": int(meta.get("character_count", len(text))),
+                    "text": str(text),
+                    "similarity_score": 0.5,
+                    "metadata": meta,
+                }
+            )
+
+        chunks.sort(key=lambda c: (c["page_number"], c["chunk_index"]))
+        return chunks
+
     def get_collection_stats(self) -> Dict[str, Any]:
         """
         Retrieve database statistics including total chunks, unique papers, and paper titles.

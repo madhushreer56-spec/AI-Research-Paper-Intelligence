@@ -36,10 +36,10 @@ CHROMA_COLLECTION_NAME = "research_papers"
 # ---------------------------------------------------------
 # Chunking Hyperparameters
 # ---------------------------------------------------------
-# Chunk size represents approximate character or word count per segment
-CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", 500))
+# Chunk size represents approximate character count per segment
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", 1000))
 # Overlap ensures context continuity across chunk boundaries
-CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", 100))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", 200))
 
 # ---------------------------------------------------------
 # LLM Provider Configuration

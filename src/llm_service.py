@@ -6,10 +6,14 @@ Provides a unified, provider-agnostic interface for calling Large Language Model
 """
 
 import os
+import re
+import time
 from typing import Any, Dict, List, Optional
 import requests
 import groq
 from google import genai
+
+from utils.citations import normalize_citation_formatting
 
 from config.settings import (
     LLM_PROVIDER,
@@ -178,42 +182,50 @@ class LLMService:
             raise ProviderNotSupportedError(f"Handler for provider '{self.provider}' not found.")
 
     def _generate_groq(self, prompt: str, system_prompt: Optional[str] = None) -> str:
-        """Execute text generation via Groq API client with structured error handling."""
-        try:
-            client = groq.Groq(api_key=self.api_key)
-            messages: List[Dict[str, str]] = []
+        """Execute text generation via Groq API client with structured error handling and short 429 retry."""
+        client = groq.Groq(api_key=self.api_key)
+        messages: List[Dict[str, str]] = []
 
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
-            messages.append({"role": "user", "content": prompt})
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
 
-            response = client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=self.temperature,
-            )
-            content = response.choices[0].message.content
-            return content.strip() if content else ""
-        except groq.NotFoundError as exc:
-            raise ModelNotFoundError(
-                f"Groq model '{self.model}' not found or deprecated: {exc}. "
-                f"Please verify or update GROQ_MODEL in your environment."
-            ) from exc
-        except groq.AuthenticationError as exc:
-            raise AuthenticationError(
-                f"Groq API authentication failed: {exc}. "
-                f"Please check your GROQ_API_KEY."
-            ) from exc
-        except groq.RateLimitError as exc:
-            raise RateLimitError(
-                f"Groq API rate limit or quota exceeded: {exc}."
-            ) from exc
-        except groq.APIStatusError as exc:
-            raise LLMError(f"Groq API returned HTTP {exc.status_code}: {exc.message}") from exc
-        except groq.APIConnectionError as exc:
-            raise LLMError(f"Groq API connection error: {exc}") from exc
-        except Exception as exc:
-            raise LLMError(f"Groq API generation failed: {exc}") from exc
+        max_retries = 2
+        for attempt in range(max_retries + 1):
+            try:
+                response = client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    temperature=self.temperature,
+                )
+                content = response.choices[0].message.content
+                return normalize_citation_formatting(content.strip()) if content else ""
+            except groq.NotFoundError as exc:
+                raise ModelNotFoundError(
+                    f"Groq model '{self.model}' not found or deprecated. "
+                    f"Please verify or update GROQ_MODEL in your environment."
+                ) from exc
+            except groq.AuthenticationError as exc:
+                raise AuthenticationError(
+                    "Groq API authentication failed. Please check your GROQ_API_KEY configuration."
+                ) from exc
+            except groq.RateLimitError as exc:
+                msg = str(exc)
+                wait_match = re.search(r"try again in (\d+(?:\.\d+)?)s", msg, re.IGNORECASE)
+                if wait_match and attempt < max_retries:
+                    wait_secs = float(wait_match.group(1))
+                    if 0.0 < wait_secs <= 15.0:
+                        time.sleep(wait_secs + 0.5)
+                        continue
+                raise RateLimitError(
+                    "Groq API rate limit or quota exceeded. Please wait a few seconds and try again."
+                ) from exc
+            except groq.APIStatusError as exc:
+                raise LLMError(f"Groq API returned HTTP {exc.status_code}: {exc.message}") from exc
+            except groq.APIConnectionError as exc:
+                raise LLMError(f"Groq API connection error: {exc}") from exc
+            except Exception as exc:
+                raise LLMError(f"Groq API generation failed: {exc}") from exc
 
     def _generate_gemini(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         """Execute text generation via Google GenAI SDK."""

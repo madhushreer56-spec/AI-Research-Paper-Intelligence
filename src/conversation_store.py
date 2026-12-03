@@ -200,14 +200,30 @@ class ConversationStore:
                 """,
                 (msg_id, conversation_id, role, content, citations_json, now),
             )
-            cursor.execute(
-                """
-                UPDATE conversations
-                SET updated_at = ?
-                WHERE id = ?
-                """,
-                (now, conversation_id),
-            )
+            # Auto-title newly started generic conversations from their first user prompt
+            if role == "user":
+                cursor.execute("SELECT title FROM conversations WHERE id = ?", (conversation_id,))
+                conv_row = cursor.fetchone()
+                if conv_row and conv_row["title"] in ("New Research Chat", "New Chat", "Research Chat"):
+                    auto_title = content.strip()[:42] + ("..." if len(content.strip()) > 42 else "")
+                    cursor.execute(
+                        "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                        (auto_title, now, conversation_id),
+                    )
+                else:
+                    cursor.execute(
+                        "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                        (now, conversation_id),
+                    )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE conversations
+                    SET updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, conversation_id),
+                )
             conn.commit()
 
         return {

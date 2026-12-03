@@ -21,6 +21,7 @@ from src.retriever import Retriever, get_retriever, RetrievalError
 from src.llm_service import LLMService, LLMError, APIKeyMissingError
 from utils.citations import (
     build_rag_context,
+    collect_broad_paper_chunks,
     extract_citations,
     format_citations_markdown,
 )
@@ -101,11 +102,9 @@ Your objective is to generate rigorous, objective, and evidence-grounded summari
 
 STRICT GROUNDING & CITATION RULES:
 1. Base all explanations EXCLUSIVELY on the provided context passages from the research paper.
-2. In-text Citations: For every key factual claim, mention the source document title and page number (e.g., [Attention Is All You Need, Page 3]).
-3. Zero Fabrication: Never invent datasets, metrics, formulas, author opinions, or limitations not explicitly stated in the context passages.
-4. Handling Missing Information: If the provided passages do NOT explicitly describe the requested dimension (e.g., limitations or future scope are omitted or not in the retrieved passages), output:
-   "Not explicitly stated in the retrieved passages of this paper."
-   Do NOT guess, speculate, or extrapolate what typical limitations might be.
+2. In-text Citations: Use standard square brackets citing the exact source document title and page number, e.g., [Paper Title, Page 3]. Never output internal passage references (like "Passage 3") or 【】 brackets.
+3. Domain Adaptation: When a paper is systems, engineering, hardware, or security-oriented rather than a standard ML benchmark study, map "Dataset Description" to the evaluated systems, testbeds, devices, or data sources, and "Models and Algorithms" to the analytical/mathematical equations, models, or software architectures described.
+4. Handling Missing Information: Only write "Not explicitly stated in the retrieved passages of this paper." if the passages genuinely contain zero information about that dimension. Look carefully across all passages for limitations, constraints, assumptions, delays, and next-step / future work statements before concluding a dimension is absent.
 5. Formatting: Output clear, academic bullet points or concise paragraphs with high technical fidelity."""
 
 
@@ -419,36 +418,27 @@ class PaperSummarizer:
         Execute fast, unified single-call summarization across the 8 dimensions.
         Aggregates representative context passages across the paper.
         """
-        # Retrieve key passages using comprehensive multi-query aggregation across paper sections
+        # Retrieve representative passages spanning Abstract, Methodology, Setup/Results, Limitations, Future Work
         core_queries = [
             "Abstract, introduction, core research problem, motivation, and primary objectives.",
-            "Proposed methodology, framework architecture, models, algorithms, and technical workflow.",
-            "Benchmark datasets, corpus description, data preprocessing, and experimental setup.",
-            "Quantitative results, empirical performance metrics, baseline comparisons, and findings.",
-            "Primary scientific contributions, practical novelties, and key takeaways.",
-            "Acknowledged limitations, computational constraints, failure cases, and future research scope.",
+            "Proposed methodology, system architecture, models, equations, and technical workflow.",
+            "Datasets, testbeds, experimental setup, hardware, and quantitative benchmark results.",
+            "Key findings, contributions, author-acknowledged limitations, delays, and future research scope.",
         ]
 
-        aggregated_chunks: List[Dict[str, Any]] = []
-        seen_chunk_ids = set()
-
-        for q in core_queries:
-            sub_chunks = self.retriever.retrieve(
-                query=q,
-                top_k=4,
-                document_id=document_id,
-            )
-            for c in sub_chunks:
-                cid = c.get("chunk_id")
-                if cid and cid not in seen_chunk_ids:
-                    seen_chunk_ids.add(cid)
-                    aggregated_chunks.append(c)
+        aggregated_chunks = collect_broad_paper_chunks(
+            retriever=self.retriever,
+            document_id=document_id,
+            queries=core_queries,
+            per_query_k=3,
+            max_chunks=11,
+        )
 
         if not aggregated_chunks:
-            # Fallback check: if multi-query yielded nothing, try broad query
+            # Fallback check: if broad retrieval yielded nothing, try paper title query
             aggregated_chunks = self.retriever.retrieve(
                 query=paper_title,
-                top_k=10,
+                top_k=8,
                 document_id=document_id,
             )
 
@@ -572,7 +562,10 @@ class PaperSummarizer:
             dim_dict = {
                 "content": content,
                 "summary": content,
-                "has_context": "not explicitly stated" not in content.lower(),
+                "has_context": (
+                    len(content.strip()) > 95
+                    or "not explicitly stated" not in content.lower()
+                ),
             }
             dimensions_dict[dim_title] = dim_dict
 

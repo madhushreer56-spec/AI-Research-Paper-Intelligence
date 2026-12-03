@@ -23,7 +23,12 @@ import pandas as pd
 from src.retriever import Retriever, get_retriever, RetrievalError
 from src.llm_service import LLMService, LLMError, APIKeyMissingError
 from src.summarizer import PaperSummarizer, CANONICAL_DIMENSIONS
-from utils.citations import extract_citations, format_citations_markdown, build_rag_context
+from utils.citations import (
+    build_rag_context,
+    collect_broad_paper_chunks,
+    extract_citations,
+    format_citations_markdown,
+)
 
 
 # -----------------------------------------------------------------------------
@@ -81,12 +86,11 @@ Your objective is to produce rigorous, objective, and evidence-grounded comparat
 
 STRICT GROUNDING & CITATION DIRECTIVES:
 1. Base all comparisons EXCLUSIVELY on the provided context passages from each respective paper.
-2. Mandatory In-Text Citations: Every single point, metric, claim, or comparison MUST cite the source paper title and page number, e.g., [Attention Is All You Need, Page 3].
+2. Mandatory In-Text Citations: Cite using standard square brackets specifying the exact source paper title and page number, e.g., [Attention Is All You Need, Page 3]. Never output internal passage references (like "Passage 3") or 【】 brackets.
 3. Zero Fabrication Policy: Never invent datasets, metrics, formulas, author opinions, or limitations not explicitly stated in the context passages.
-4. Handling Missing Information: If a paper does not explicitly discuss a particular dimension in the retrieved passages, write:
-   "Not explicitly stated in the paper."
-   Do NOT speculate or extrapolate assumptions.
-5. Analytical Rigor: Contrast mathematical mechanisms, architectural trade-offs, and empirical findings with high academic precision."""
+4. Distinguish Current Features from Future Work: Carefully check tense ("will be implemented", "next work", "future effort"). Never classify planned future work as an already-implemented system feature or current contribution; place planned extensions strictly under "Future Research Directions".
+5. Handling Missing Information: Only write "Not explicitly stated in the paper." if the paper's retrieved passages genuinely lack details on that dimension. Examine experimental testbeds, devices, delays, constraints, and concluding next-work remarks before marking a field missing.
+6. Analytical Rigor: Contrast mathematical mechanisms, architectural trade-offs, and empirical findings with high academic precision."""
 
 
 # -----------------------------------------------------------------------------
@@ -200,24 +204,17 @@ class PaperComparator:
         per_paper_context: Dict[str, Dict[str, Any]] = {}
         all_retrieved_chunks: List[Dict[str, Any]] = []
 
+        per_paper_budget = max(3, min(5, 10 // len(unique_ids)))
         for doc_id in unique_ids:
             title = resolved_titles[doc_id]
-            paper_chunks: List[Dict[str, Any]] = []
-            seen_cids = set()
-
-            # Retrieve top chunks for each comparative dimension
-            for dim in target_dimensions:
-                query_focus = DIMENSION_QUERIES.get(dim, dim)
-                sub_chunks = self.retriever.retrieve(
-                    query=f"{dim}: {query_focus}",
-                    top_k=2,
-                    document_id=doc_id,
-                )
-                for c in sub_chunks:
-                    cid = c.get("chunk_id")
-                    if cid and cid not in seen_cids:
-                        seen_cids.add(cid)
-                        paper_chunks.append(c)
+            dim_queries = [f"{dim}: {DIMENSION_QUERIES.get(dim, dim)}" for dim in target_dimensions]
+            paper_chunks = collect_broad_paper_chunks(
+                retriever=self.retriever,
+                document_id=doc_id,
+                queries=dim_queries,
+                per_query_k=2,
+                max_chunks=per_paper_budget,
+            )
 
             if not paper_chunks:
                 # Fallback to general retrieval for this paper
