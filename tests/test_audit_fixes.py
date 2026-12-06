@@ -228,3 +228,68 @@ def test_retriever_balanced_interleaves_documents():
     assert "doc_1" in doc_ids_returned
     assert "doc_2" in doc_ids_returned
 
+
+def test_per_conversation_document_isolation(tmp_path):
+    """Verify uploaded paper attachments are isolated per conversation and cleaned up accurately."""
+    store = ConversationStore(db_path=tmp_path / "doc_isolation.db")
+    c1 = store.create_conversation("Chat A")
+    c2 = store.create_conversation("Chat B")
+
+    store.attach_document(c1, "doc_a", "Paper_A.pdf", chunk_count=10)
+    store.attach_document(c1, "doc_b", "Paper_B.pdf", chunk_count=12)
+    store.attach_document(c2, "doc_b", "Paper_B.pdf", chunk_count=12)
+
+    docs_c1 = store.get_conversation_documents(c1)
+    docs_c2 = store.get_conversation_documents(c2)
+    assert [d["document_id"] for d in docs_c1] == ["doc_a", "doc_b"]
+    assert [d["document_id"] for d in docs_c2] == ["doc_b"]
+
+    assert store.is_document_attached_anywhere("doc_a") is True
+    store.remove_document(c1, "doc_a")
+    assert store.is_document_attached_anywhere("doc_a") is False
+
+    store.remove_document(c1, "doc_b")
+    # Still attached to c2!
+    assert store.is_document_attached_anywhere("doc_b") is True
+
+
+def test_upload_event_preserves_new_chat_title(tmp_path):
+    """Verify 'Uploaded ...' and 'Action: ...' keep generic title until user asks a real question."""
+    store = ConversationStore(db_path=tmp_path / "title_preserve.db")
+    cid = store.create_conversation("New Research Chat")
+    store.add_message(cid, "user", "Uploaded PaperA.pdf.")
+    assert store.get_conversation(cid)["title"] == "New Research Chat"
+    store.add_message(cid, "user", "Action: Summarize")
+    assert store.get_conversation(cid)["title"] == "New Research Chat"
+    store.add_message(cid, "user", "What datasets are evaluated in Paper A?")
+    assert store.get_conversation(cid)["title"].startswith("What datasets are evaluated")
+
+
+def test_comparator_parses_abbreviated_and_numbered_headings(mock_retriever, mock_llm):
+    """Verify PaperComparator parses shortened bullet titles ('Real-Time…') and numbered headings."""
+    mock_llm.generate.return_value = (
+        "### Comparison Matrix\n"
+        "#### 1. Research Problem and Objectives\n"
+        "- **Real-Time…**: Monitors conveyor flow in real time [Real-Time_Flow.pdf, Page 1].\n"
+        "- **Supply-Chain…**: Predicts cyber breach likelihood [Supply_Chain.pdf, Page 1].\n\n"
+        "#### Proposed Methodologies\n"
+        "- **Real-Time…**: RFID gateways + Unreal Engine digital twin [Real-Time_Flow.pdf, Page 4].\n"
+        "- **Supply-Chain…**: Gradient boosted XGBoost models [Supply_Chain.pdf, Page 5].\n\n"
+        "### Common Approaches\nShared validation discipline.\n\n"
+        "### Methodological Differences\nHardware telemetry vs tabular ML.\n\n"
+        "### Research Gaps\nLack of standardized evaluation.\n"
+    )
+    comp = PaperComparator(retriever=mock_retriever, llm_service=mock_llm)
+    res = comp.compare_papers(
+        ["doc_1", "doc_2"],
+        paper_titles={
+            "doc_1": "Real-Time_Flow.pdf",
+            "doc_2": "Supply_Chain.pdf",
+        },
+    )
+    matrix = res["matrix"]
+    assert "conveyor flow" in matrix["Research Problem and Objectives"]["Real-Time_Flow.pdf"]
+    assert "cyber breach" in matrix["Research Problem and Objectives"]["Supply_Chain.pdf"]
+    assert "Unreal Engine" in matrix["Proposed Methodologies"]["Real-Time_Flow.pdf"]
+    assert "XGBoost" in matrix["Proposed Methodologies"]["Supply_Chain.pdf"]
+

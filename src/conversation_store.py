@@ -71,7 +71,23 @@ class ConversationStore:
                 """
             )
             cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS conversation_documents (
+                    conversation_id TEXT NOT NULL,
+                    document_id TEXT NOT NULL,
+                    paper_title TEXT NOT NULL,
+                    chunk_count INTEGER DEFAULT 0,
+                    attached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (conversation_id, document_id),
+                    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                )
+                """
+            )
+            cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_conv_docs ON conversation_documents(conversation_id)"
             )
             conn.commit()
 
@@ -200,8 +216,8 @@ class ConversationStore:
                 """,
                 (msg_id, conversation_id, role, content, citations_json, now),
             )
-            # Auto-title newly started generic conversations from their first user prompt
-            if role == "user":
+            # Auto-title newly started generic conversations from their first user question
+            if role == "user" and not content.startswith("Uploaded ") and not content.startswith("Action: "):
                 cursor.execute("SELECT title FROM conversations WHERE id = ?", (conversation_id,))
                 conv_row = cursor.fetchone()
                 if conv_row and conv_row["title"] in ("New Research Chat", "New Chat", "Research Chat"):
@@ -244,7 +260,7 @@ class ConversationStore:
                 SELECT id, conversation_id, role, content, citations, created_at
                 FROM messages
                 WHERE conversation_id = ?
-                ORDER BY created_at ASC
+                ORDER BY created_at ASC, rowid ASC
                 """,
                 (conversation_id,),
             )
@@ -258,6 +274,79 @@ class ConversationStore:
                     item["citations"] = []
                 messages.append(item)
             return messages
+
+    # -------------------------------------------------------------------------
+    # Per-Conversation Document Attachment Operations
+    # -------------------------------------------------------------------------
+
+    def attach_document(
+        self,
+        conversation_id: str,
+        document_id: str,
+        paper_title: str,
+        chunk_count: int = 0,
+    ) -> None:
+        """Associate an indexed research paper strictly with a specific conversation."""
+        if not self.get_conversation(conversation_id):
+            self.create_conversation(title="New Research Chat", conversation_id=conversation_id)
+
+        now = datetime.utcnow().isoformat()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO conversation_documents (conversation_id, document_id, paper_title, chunk_count, attached_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(conversation_id, document_id) DO UPDATE SET
+                    paper_title = excluded.paper_title,
+                    chunk_count = excluded.chunk_count
+                """,
+                (conversation_id, document_id, paper_title, int(chunk_count), now),
+            )
+            conn.commit()
+
+    def get_conversation_documents(self, conversation_id: str) -> List[Dict[str, Any]]:
+        """Retrieve all research papers attached to a specific conversation."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT conversation_id, document_id, paper_title, chunk_count, attached_at
+                FROM conversation_documents
+                WHERE conversation_id = ?
+                ORDER BY attached_at ASC, rowid ASC
+                """,
+                (conversation_id,),
+            )
+            return [dict(r) for r in cursor.fetchall()]
+
+    def remove_document(self, conversation_id: str, document_id: str) -> bool:
+        """Detach a research paper from a specific conversation."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM conversation_documents WHERE conversation_id = ? AND document_id = ?",
+                (conversation_id, document_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def is_document_attached_anywhere(self, document_id: str) -> bool:
+        """Check whether any existing conversation still references this document."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM conversation_documents WHERE document_id = ? LIMIT 1",
+                (document_id,),
+            )
+            return cursor.fetchone() is not None
+
+    def has_any_document_attachments(self) -> bool:
+        """Return True if any conversation has document attachment records."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1 FROM conversation_documents LIMIT 1")
+            return cursor.fetchone() is not None
 
     # -------------------------------------------------------------------------
     # Saved Insights Operations

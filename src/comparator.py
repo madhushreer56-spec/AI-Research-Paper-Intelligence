@@ -310,7 +310,11 @@ class PaperComparator:
 
         for doc_id in document_ids:
             title = resolved_titles[doc_id]
-            prompt += f"- **{title}**: [Concise, factual summary for this paper with exact page citations e.g. [{title}, Page X]. If not mentioned, write 'Not explicitly stated in the paper.']\n"
+            prompt += (
+                f"- **{title}**: [Concise, factual summary for this paper with exact page citations e.g. [{title}, Page X]. "
+                f"Always write the FULL paper title on every bullet—do NOT abbreviate with '...'. "
+                f"If not mentioned, write 'Not explicitly stated in the paper.']\n"
+            )
 
         prompt += (
             f"\n### Common Approaches\n"
@@ -336,26 +340,56 @@ class PaperComparator:
 
         # 1. Parse Comparison Matrix
         for dim in dimensions:
-            dim_pattern = rf"####\s*{re.escape(dim)}\s*\n(.*?)(?=\n####|\n###|\Z)"
+            dim_pattern = rf"#{{2,4}}\s*(?:\d+\.\s*)?{re.escape(dim)}[:\s]*\n(.*?)(?=\n#{{2,4}}\s|\Z)"
             dim_match = re.search(dim_pattern, raw_text, re.DOTALL | re.IGNORECASE)
 
             dim_block = dim_match.group(1).strip() if dim_match else ""
 
-            for doc_id in document_ids:
+            # Pre-extract ordered bullet entries for fallback matching (e.g. if LLM shortened title with '…')
+            ordered_bullets = re.findall(
+                r"(?:^|\n)[-*•]\s*\*\*([^\*\n]+?)\*\*\s*:\s*(.*?)(?=\n[-*•]\s*\*\*|\n#{2,4}|\Z)",
+                dim_block,
+                re.DOTALL,
+            )
+
+            for idx, doc_id in enumerate(document_ids):
                 title = resolved_titles[doc_id]
-                entry_pattern = rf"-\s*\*\*{re.escape(title)}\*\*:\s*(.*?)(?=\n-\s*\*\*|\n####|\n###|\Z)"
+                base_title = title[:-4] if title.lower().endswith(".pdf") else title
+                title_variants = [re.escape(title)]
+                if base_title != title:
+                    title_variants.append(re.escape(base_title))
+                title_alt = "|".join(title_variants)
+
+                entry_pattern = (
+                    rf"(?:^|\n)[-*•]\s*(?:\*\*|`)?(?:{title_alt})(?:\*\*|`)?\s*:\s*(.*?)"
+                    rf"(?=\n[-*•]\s*(?:\*\*|`)?|\n#{{2,4}}|\Z)"
+                )
                 entry_match = re.search(entry_pattern, dim_block, re.DOTALL | re.IGNORECASE)
 
                 if entry_match:
                     matrix[dim][title] = entry_match.group(1).strip()
                 else:
-                    # Looser fallback pattern
-                    loose_pattern = rf"{re.escape(title)}[:\s*\n]+(.*?)(?=\n-|\n[A-Z]|\n####|\n###|\Z)"
-                    loose_match = re.search(loose_pattern, dim_block, re.DOTALL | re.IGNORECASE)
-                    if loose_match:
-                        matrix[dim][title] = loose_match.group(1).strip()
+                    # Try normalized prefix match (handles abbreviated titles like 'Real-Time…' or 'Supply-Chain…')
+                    norm_title = re.sub(r"[-_\s]+", "", base_title.lower())
+                    prefix_matched = None
+                    for b_label, b_body in ordered_bullets:
+                        norm_label = re.sub(r"[-_\s…\.]+", "", b_label.lower())
+                        if norm_label and (norm_title.startswith(norm_label[:8]) or norm_label.startswith(norm_title[:8])):
+                            prefix_matched = b_body.strip()
+                            break
+
+                    if prefix_matched:
+                        matrix[dim][title] = prefix_matched
+                    elif len(ordered_bullets) == len(document_ids):
+                        matrix[dim][title] = ordered_bullets[idx][1].strip()
                     else:
-                        matrix[dim][title] = "Not explicitly stated in the paper."
+                        # Looser fallback pattern
+                        loose_pattern = rf"(?:{title_alt})[:\s\n*`]+(.*?)(?=\n[-*•]|\n#{{2,4}}|\Z)"
+                        loose_match = re.search(loose_pattern, dim_block, re.DOTALL | re.IGNORECASE)
+                        if loose_match:
+                            matrix[dim][title] = loose_match.group(1).strip()
+                        else:
+                            matrix[dim][title] = "Not explicitly stated in the paper."
 
         # 2. Parse Common Approaches
         common_match = re.search(

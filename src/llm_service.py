@@ -199,7 +199,12 @@ class LLMService:
                     temperature=self.temperature,
                 )
                 content = response.choices[0].message.content
-                return normalize_citation_formatting(content.strip()) if content else ""
+                if not content:
+                    return ""
+                cleaned = normalize_citation_formatting(content.strip())
+                # Replace literal HTML line-break tags that Streamlit's safe markdown renders as raw text
+                cleaned = re.sub(r"<br\s*/?>", "; ", cleaned, flags=re.IGNORECASE)
+                return cleaned
             except groq.NotFoundError as exc:
                 raise ModelNotFoundError(
                     f"Groq model '{self.model}' not found or deprecated. "
@@ -214,7 +219,7 @@ class LLMService:
                 wait_match = re.search(r"try again in (\d+(?:\.\d+)?)s", msg, re.IGNORECASE)
                 if wait_match and attempt < max_retries:
                     wait_secs = float(wait_match.group(1))
-                    if 0.0 < wait_secs <= 15.0:
+                    if 0.0 < wait_secs <= 30.0:
                         time.sleep(wait_secs + 0.5)
                         continue
                 raise RateLimitError(
