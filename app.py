@@ -16,9 +16,13 @@ from typing import Any, Dict, List
 from dotenv import load_dotenv
 import streamlit as st
 
-load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env", override=True)
+load_dotenv(
+    dotenv_path=Path(__file__).resolve().parent / ".env",
+    override=True,
+    interpolate=False,
+)
 
-from src.auth import authenticate_user, normalize_email
+from src.auth import authenticate_user, normalize_email, reload_auth_env
 from src.comparator import PaperComparator
 from src.conversation_store import ConversationStore
 from src.document_manager import DocumentManager, ScannedPDFError
@@ -331,6 +335,8 @@ def _render_login_page() -> None:
             )
 
             if login_submitted:
+                # Reload .env from project root so live credential updates apply immediately
+                reload_auth_env()
                 try:
                     secrets_obj = st.secrets
                 except Exception:

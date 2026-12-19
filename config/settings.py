@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 
 # Load environment variables from .env file at the project root
 ROOT_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT_DIR / ".env")
+load_dotenv(ROOT_DIR / ".env", override=True, interpolate=False)
 
 # ---------------------------------------------------------
 # Storage & Directory Paths

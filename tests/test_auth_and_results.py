@@ -6,10 +6,17 @@ Unit and Integration Tests for:
 4. Conversation isolation across messages, papers, and results.
 """
 
+import logging
+import subprocess
+import sys
+
 from src.auth import (
     authenticate_user,
+    get_auth_config_diagnostics,
     hash_password,
+    inspect_hash_format,
     normalize_email,
+    reload_auth_env,
     verify_email_against_configured,
     verify_password_against_hash,
 )
@@ -202,3 +209,86 @@ def test_separate_research_results_per_tab_and_outdated_check(tmp_path):
     store.attach_document(cid, "doc_c", "Paper_C.pdf", 8)
     current_ids = sorted(d["document_id"] for d in store.get_conversation_documents(cid))
     assert sorted(s_res["document_ids"]) != current_ids
+
+
+def test_reload_auth_env_overrides_stale_and_preserves_pbkdf2(tmp_path, monkeypatch):
+    """Verify reload_auth_env reloads .env from disk, overrides stale env, and keeps '$' intact."""
+    monkeypatch.setenv("APP_EMAIL", "stale@old.example")
+    monkeypatch.setenv("APP_PASSWORD_HASH", "stale_hash")
+
+    pw = "MyResearchPW$2025!"
+    generated = hash_password(pw)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f'APP_EMAIL="  FreshUser@University.EDU "\n'
+        f"APP_PASSWORD_HASH={generated}\n",
+        encoding="utf-8",
+    )
+
+    assert reload_auth_env(env_file) is True
+    ok, err = authenticate_user("freshuser@university.edu", pw)
+    assert ok is True
+    assert err == ""
+
+
+def test_invalid_hash_format_and_safe_diagnostic_logging(monkeypatch, caplog):
+    """Verify malformed hash reports safe config error and logs never leak secrets."""
+    secret_email = "secret-researcher@example.com"
+    secret_password = "UltraSecretPassword!999"
+    malformed_hash = "not_a_valid_pbkdf2_hash_value"
+
+    monkeypatch.setenv("APP_EMAIL", secret_email)
+    monkeypatch.setenv("APP_PASSWORD_HASH", malformed_hash)
+
+    assert inspect_hash_format(malformed_hash) == "invalid_format"
+    diag = get_auth_config_diagnostics()
+    assert diag["email_configured"] is True
+    assert diag["email_syntax_valid"] is True
+    assert diag["hash_format"] == "invalid_format"
+
+    with caplog.at_level(logging.INFO, logger="researchmate.auth"):
+        ok, err = authenticate_user(secret_email, secret_password)
+
+    assert ok is False
+    assert "configuration is invalid" in err.lower()
+    joined_logs = "\n".join(r.message for r in caplog.records)
+    assert "invalid_format" in joined_logs
+    assert secret_email not in joined_logs
+    assert secret_password not in joined_logs
+    assert malformed_hash not in joined_logs
+
+
+def test_safe_logging_never_leaks_on_mismatch(monkeypatch, caplog):
+    """Verify mismatch logs report email_match/password_match booleans without secret text."""
+    secret_email = "owner@researchmate.ai"
+    secret_pw = "CorrectHorse!42"
+    wrong_pw = "WrongGuess!99"
+    stored = hash_password(secret_pw)
+
+    monkeypatch.setenv("APP_EMAIL", secret_email)
+    monkeypatch.setenv("APP_PASSWORD_HASH", stored)
+
+    with caplog.at_level(logging.INFO, logger="researchmate.auth"):
+        ok, err = authenticate_user(secret_email, wrong_pw)
+
+    assert ok is False
+    assert "invalid email address or password" in err.lower()
+    joined_logs = "\n".join(r.message for r in caplog.records)
+    assert "email_match=True" in joined_logs
+    assert "password_match=False" in joined_logs
+    assert secret_email not in joined_logs
+    assert secret_pw not in joined_logs
+    assert wrong_pw not in joined_logs
+    assert stored not in joined_logs
+
+
+def test_cli_hash_generator_compatible_with_verifier():
+    """Verify python -m src.auth <password> produces a hash verified by verify_password_against_hash."""
+    pw = "ResearchMateCliCheck!2025"
+    generated = subprocess.check_output(
+        [sys.executable, "-m", "src.auth", pw],
+        text=True,
+    ).strip()
+    assert inspect_hash_format(generated) == "pbkdf2_sha256"
+    assert verify_password_against_hash(pw, generated) is True
+    assert verify_password_against_hash("WrongPass", generated) is False
