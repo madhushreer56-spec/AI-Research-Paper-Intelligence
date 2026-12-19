@@ -1,17 +1,20 @@
 """
 ResearchMate AI: Your Personal AI-Powered Research Assistant.
 
-ChatGPT-style conversational interface featuring:
-- Conversation-focused collapsible left sidebar (New Chat, selectable history, delete)
-- Single compact horizontal row of 6 research actions at the top
-- Independent chronological AI responses per action (never overwriting prior results)
-- Integrated PDF upload inside the fixed bottom chat input (with compact removable chips)
-- Per-conversation document isolation and persistent SQLite + ChromaDB storage
+Features:
+- Single-user salted PBKDF2-SHA256 password-protected Login gate
+- Always opens a fresh, empty New Chat immediately after login
+- Conversation-focused collapsible sidebar with Logout and preserved history
+- Dedicated top navigation tabs: Chat, Summary, Comparison, Literature Review,
+  Research Gaps, Methodology, Key Findings
+- Per-conversation result storage with automatic outdated-result detection
+- Integrated PDF upload inside the Chat tab's bottom chat input
 """
 
 from typing import Any, Dict, List
 import streamlit as st
 
+from src.auth import authenticate_user
 from src.comparator import PaperComparator
 from src.conversation_store import ConversationStore
 from src.document_manager import DocumentManager, ScannedPDFError
@@ -35,7 +38,7 @@ from src.summarizer import CANONICAL_DIMENSIONS, PaperSummarizer
 from utils.helpers import generate_doc_id
 
 # -----------------------------------------------------------------------------
-# 1. Page Configuration & Restrained Academic SaaS Styling
+# 1. Page Configuration & Global Academic SaaS Styling
 # -----------------------------------------------------------------------------
 st.set_page_config(
     page_title="ResearchMate AI — Academic Research Assistant",
@@ -53,17 +56,16 @@ st.markdown(
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
 
-    /* Hide default Streamlit colored header bar & trim excess top padding */
     [data-testid="stDecoration"] {
         display: none;
     }
     .stMainBlockContainer {
         padding-top: 3.85rem !important;
         padding-bottom: 1rem !important;
-        max-width: 960px;
+        max-width: 980px;
     }
 
-    /* Compact Sidebar Styling */
+    /* Sidebar Styling */
     section[data-testid="stSidebar"] {
         border-right: 1px solid rgba(128, 128, 128, 0.18);
     }
@@ -75,6 +77,12 @@ st.markdown(
         min-width: 30px !important;
         display: flex !important;
         justify-content: center !important;
+    }
+    section[data-testid="stSidebar"] button p {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 0.85rem;
     }
     .brand-header {
         display: flex;
@@ -99,30 +107,24 @@ st.markdown(
         margin: 10px 0 4px 0;
     }
 
-    /* Top Single-Row Research Action Toolbar */
-    .st-key-action_toolbar {
-        border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+    /* Top Single-Row Navigation Bar */
+    .st-key-nav_tabs_bar {
+        border-bottom: 1px solid rgba(128, 128, 128, 0.18);
         padding-top: 2px;
         padding-bottom: 10px;
-        margin-bottom: 8px;
+        margin-bottom: 12px;
         overflow-x: auto !important;
         scrollbar-width: thin;
         position: relative;
         z-index: 2;
     }
-    .st-key-action_toolbar button {
+    .st-key-nav_tabs_bar button {
         border-radius: 999px !important;
-        padding: 0.28rem 0.65rem !important;
+        padding: 0.28rem 0.72rem !important;
         min-height: 34px !important;
-        font-size: 0.81rem !important;
+        font-size: 0.82rem !important;
         font-weight: 500 !important;
         white-space: nowrap !important;
-    }
-
-    /* Responsive Independent Scrolling Chat Feed */
-    .st-key-chat_scroll_feed {
-        max-height: calc(100vh - 235px) !important;
-        padding-right: 6px;
     }
 
     /* Minimal Welcome State */
@@ -154,7 +156,28 @@ st.markdown(
         line-height: 1.5;
     }
 
-    /* Compact Attachment Chips in Bottom Container */
+    /* Independent Scrolling Areas */
+    .st-key-chat_scroll_feed {
+        max-height: calc(100vh - 245px) !important;
+        padding-right: 6px;
+    }
+    .st-key-result_scroll_area {
+        max-height: calc(100vh - 165px) !important;
+        padding-right: 8px;
+    }
+    .st-key-result_scroll_area table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.9rem;
+    }
+    .st-key-result_scroll_area th,
+    .st-key-result_scroll_area td {
+        padding: 8px 10px;
+        border: 1px solid rgba(128, 128, 128, 0.22);
+        vertical-align: top;
+    }
+
+    /* Compact Attachment Chips in Chat Bottom Bar */
     .st-key-attachment_strip {
         padding-bottom: 4px;
     }
@@ -165,36 +188,12 @@ st.markdown(
         font-size: 0.78rem !important;
         line-height: 1.2 !important;
     }
-    .chip-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: var(--secondary-background-color, #f3f4f6);
-        border: 1px solid rgba(128, 128, 128, 0.25);
-        border-radius: 999px;
-        padding: 3px 10px;
-        font-size: 0.78rem;
-        max-width: 260px;
-    }
-    .chip-name {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font-weight: 500;
-    }
-    .chip-status {
-        color: #16a34a;
-        font-weight: 600;
-        font-size: 0.72rem;
-        flex-shrink: 0;
-    }
 
-    /* Clean Conversation Buttons in Sidebar */
-    section[data-testid="stSidebar"] button p {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        font-size: 0.85rem;
+    /* Result Page Header */
+    .result-meta {
+        font-size: 0.84rem;
+        opacity: 0.75;
+        margin-bottom: 10px;
     }
     </style>
     """,
@@ -229,12 +228,7 @@ research_tools: ResearchToolsEngine = services["research_tools"]
 
 
 def _migrate_legacy_attachments_once() -> None:
-    """
-    One-time non-destructive migration: if upgrading from a version without
-    per-conversation attachments, attach existing ChromaDB papers to legacy
-    non-empty conversations so existing user history continues working.
-    New conversations always begin with 0 papers.
-    """
+    """Attach legacy ChromaDB papers to pre-existing non-empty chats once."""
     if conv_store.has_any_document_attachments():
         return
     try:
@@ -260,31 +254,104 @@ def _migrate_legacy_attachments_once() -> None:
 _migrate_legacy_attachments_once()
 
 # -----------------------------------------------------------------------------
-# 3. Session State Setup
+# 3. Authentication Gate (Must Succeed Before Any Workspace Renders)
 # -----------------------------------------------------------------------------
-if "conversation_id" not in st.session_state:
-    existing = conv_store.list_conversations()
-    if existing:
-        st.session_state.conversation_id = existing[0]["id"]
-    else:
-        st.session_state.conversation_id = conv_store.create_conversation(title="New Research Chat")
-
-if "pending_action" not in st.session_state:
-    st.session_state.pending_action = None
-
-# Ensure active conversation exists in SQLite
-if not conv_store.get_conversation(st.session_state.conversation_id):
-    remaining = conv_store.list_conversations()
-    st.session_state.conversation_id = (
-        remaining[0]["id"]
-        if remaining
-        else conv_store.create_conversation(title="New Research Chat")
+def _render_login_page() -> None:
+    """Render clean password-protected login screen and halt execution."""
+    st.markdown(
+        """
+        <style>
+        section[data-testid="stSidebar"],
+        [data-testid="stSidebarCollapsedControl"] {
+            display: none !important;
+        }
+        .login-brand {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+        .login-heading {
+            text-align: center;
+            font-size: 1.45rem;
+            font-weight: 600;
+            margin-bottom: 4px;
+        }
+        .login-subtitle {
+            text-align: center;
+            font-size: 0.95rem;
+            opacity: 0.72;
+            margin-bottom: 22px;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
     )
 
-conv_id: str = st.session_state.conversation_id
+    _, col_center, _ = st.columns([1.2, 1.6, 1.2])
+    with col_center:
+        st.markdown('<div style="height: 6vh;"></div>', unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown('<div class="login-brand">🎓 ResearchMate AI</div>', unsafe_allow_html=True)
+            st.markdown('<div class="login-heading">Welcome to ResearchMate AI</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="login-subtitle">Your AI-powered research assistant.</div>',
+                unsafe_allow_html=True,
+            )
+
+            with st.form("login_form", clear_on_submit=True):
+                candidate_pw = st.text_input(
+                    "Password",
+                    type="password",
+                    placeholder="Enter access password",
+                    key="login_password_field",
+                )
+                login_submitted = st.form_submit_button(
+                    "Login",
+                    type="primary",
+                    use_container_width=True,
+                )
+
+            if login_submitted:
+                try:
+                    secrets_obj = st.secrets
+                except Exception:
+                    secrets_obj = None
+
+                is_valid, error_msg = authenticate_user(candidate_pw, st_secrets=secrets_obj)
+                if is_valid:
+                    st.session_state["authenticated"] = True
+                    # Always open a fresh, empty New Chat right after login
+                    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation()
+                    st.session_state["active_tab"] = "chat"
+                    st.session_state.pop("login_password_field", None)
+                    st.rerun()
+                else:
+                    st.error(error_msg)
+
+
+if not st.session_state.get("authenticated", False):
+    _render_login_page()
+    st.stop()
 
 # -----------------------------------------------------------------------------
-# 4. Left Sidebar (ChatGPT-Style Conversations Only — No Papers Section)
+# 4. Authenticated Session & Workspace State Initialization
+# -----------------------------------------------------------------------------
+if "conversation_id" not in st.session_state or not conv_store.get_conversation(
+    st.session_state["conversation_id"]
+):
+    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation()
+
+if "active_tab" not in st.session_state:
+    st.session_state["active_tab"] = "chat"
+
+conv_id: str = st.session_state["conversation_id"]
+
+# -----------------------------------------------------------------------------
+# 5. Left Sidebar (Conversations Only + Logout — No Uploaded Papers Section)
 # -----------------------------------------------------------------------------
 with st.sidebar:
     st.markdown('<div class="brand-header">🎓 ResearchMate AI</div>', unsafe_allow_html=True)
@@ -292,8 +359,8 @@ with st.sidebar:
 
     if st.button("＋ New Chat", key="btn_new_chat", use_container_width=True, type="primary"):
         new_conv_id = conv_store.create_conversation(title="New Research Chat")
-        st.session_state.conversation_id = new_conv_id
-        st.session_state.pending_action = None
+        st.session_state["conversation_id"] = new_conv_id
+        st.session_state["active_tab"] = "chat"
         st.rerun()
 
     st.markdown('<div class="sidebar-section-label">Conversations</div>', unsafe_allow_html=True)
@@ -315,12 +382,11 @@ with st.sidebar:
                 help=c_title,
             ):
                 if not is_active:
-                    st.session_state.conversation_id = c_id
-                    st.session_state.pending_action = None
+                    st.session_state["conversation_id"] = c_id
+                    st.session_state["active_tab"] = "chat"
                     st.rerun()
         with col_del:
             if st.button("✕", key=f"conv_del_{c_id}", help="Delete conversation", use_container_width=True):
-                # Clean up any papers orphaned when deleting this conversation
                 attached = conv_store.get_conversation_documents(c_id)
                 conv_store.delete_conversation(c_id)
                 for doc in attached:
@@ -331,44 +397,54 @@ with st.sidebar:
                         except Exception:
                             pass
                 if c_id == conv_id:
-                    rem = conv_store.list_conversations()
-                    st.session_state.conversation_id = (
-                        rem[0]["id"]
-                        if rem
-                        else conv_store.create_conversation(title="New Research Chat")
-                    )
-                    st.session_state.pending_action = None
+                    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation()
+                    st.session_state["active_tab"] = "chat"
                 st.rerun()
 
-# Refresh active conversation's documents & messages
+    st.markdown("---")
+    if st.button("🚪 Logout", key="btn_logout", use_container_width=True):
+        for key in ("authenticated", "conversation_id", "active_tab", "login_password_field"):
+            st.session_state.pop(key, None)
+        st.rerun()
+
+# Refresh active conversation documents & messages
 conv_docs = conv_store.get_conversation_documents(conv_id)
 conv_doc_ids: List[str] = [d["document_id"] for d in conv_docs]
 conv_doc_titles: Dict[str, str] = {d["document_id"]: d["paper_title"] for d in conv_docs}
 messages = conv_store.get_messages(conv_id)
 
 # -----------------------------------------------------------------------------
-# 5. Top Single-Row Research Action Toolbar (Only 6 Buttons, Displayed Once)
+# 6. Top Single-Row Navigation Bar (7 Dedicated Workspace Pages)
 # -----------------------------------------------------------------------------
-ACTION_BUTTONS = [
-    ("summarize", "Summarize", "Generate structured academic summary of attached paper(s)"),
-    ("compare", "Compare", "Compare uploaded papers across key academic dimensions"),
-    ("lit_review", "Literature Review", "Synthesize a connected academic literature review"),
-    ("gaps", "Research Gaps", "Identify explicitly stated and inferred research gaps"),
-    ("methodology", "Methodology", "Analyze methodologies, models, algorithms, datasets, and setup"),
-    ("findings", "Key Findings", "Extract major findings and scientific contributions"),
+NAV_TABS = [
+    ("chat", "Chat", "Ask questions and upload research papers"),
+    ("summary", "Summary", "View or generate structured summary"),
+    ("comparison", "Comparison", "Compare uploaded papers side by side"),
+    ("literature_review", "Literature Review", "View or generate connected academic literature review"),
+    ("research_gaps", "Research Gaps", "Explore explicitly stated and inferred research gaps"),
+    ("methodology", "Methodology", "Inspect methodologies, models, algorithms, datasets, and setup"),
+    ("key_findings", "Key Findings", "Review major findings and scientific contributions"),
 ]
 
-with st.container(horizontal=True, wrap=False, gap="small", key="action_toolbar"):
-    for act_key, act_label, act_help in ACTION_BUTTONS:
-        if st.button(act_label, key=f"act_{act_key}", help=act_help):
-            st.session_state.pending_action = act_key
+with st.container(horizontal=True, wrap=False, gap="small", key="nav_tabs_bar"):
+    for tab_key, tab_label, tab_help in NAV_TABS:
+        is_current = st.session_state["active_tab"] == tab_key
+        if st.button(
+            tab_label,
+            key=f"nav_tab_{tab_key}",
+            type="primary" if is_current else "secondary",
+            help=tab_help,
+        ):
+            if not is_current:
+                st.session_state["active_tab"] = tab_key
+                st.rerun()
 
 # -----------------------------------------------------------------------------
-# 6. Helper Functions for Independent Action Execution & File Ingestion
+# 7. Shared Helpers for Rendering, File Ingestion & Result Generation
 # -----------------------------------------------------------------------------
 def _format_summary_markdown(title: str, sum_res: Dict[str, Any]) -> str:
-    """Render structured summary output for a single paper."""
-    parts = [f"### Structured Summary: *{title}*\n"]
+    """Format a PaperSummarizer output dictionary into clean academic Markdown."""
+    parts = [f"### {title}\n"]
     overall = sum_res.get("overall_summary", "").strip()
     if overall:
         parts.append(f"#### Executive Summary\n{overall}\n")
@@ -386,10 +462,7 @@ def _format_summary_markdown(title: str, sum_res: Dict[str, Any]) -> str:
 
 
 def _ingest_uploaded_files(files: List[Any], target_conv_id: str) -> List[str]:
-    """
-    Automatically process newly attached PDFs (reusing already-indexed ChromaDB records
-    for identical files) and attach them strictly to the target conversation.
-    """
+    """Process newly attached PDFs automatically and attach them strictly to target_conv_id."""
     added_names: List[str] = []
     status_placeholder = st.empty()
     progress_bar = st.progress(0.0)
@@ -399,7 +472,6 @@ def _ingest_uploaded_files(files: List[Any], target_conv_id: str) -> List[str]:
         file_bytes = f.getvalue()
         candidate_doc_id = generate_doc_id(filename, file_bytes)
 
-        # Fast-path: if exact same PDF is already indexed in ChromaDB, attach without duplicating
         try:
             existing_chunks = doc_manager.vector_store.get_document_chunks(candidate_doc_id)
         except Exception:
@@ -455,11 +527,11 @@ def _ingest_uploaded_files(files: List[Any], target_conv_id: str) -> List[str]:
     return added_names
 
 
-def _render_citations(citations: List[Dict[str, Any]]) -> None:
+def _render_citations(citations: List[Dict[str, Any]], label: str = "Sources") -> None:
     """Render collapsible source citations cleanly with 1-based numbering."""
     if not citations:
         return
-    with st.expander(f"Sources ({len(citations)})", expanded=False):
+    with st.expander(f"{label} ({len(citations)})", expanded=False):
         for idx, cit in enumerate(citations, start=1):
             cit_num = cit.get("citation_id") or idx
             title = cit.get("paper_title", "Unknown Paper")
@@ -471,240 +543,212 @@ def _render_citations(citations: List[Dict[str, Any]]) -> None:
                 st.caption(f"_{snippet}_")
 
 
-def _execute_research_action(action_key: str, doc_ids: List[str], doc_titles: Dict[str, str]) -> None:
-    """Execute one selected research action and append an independent entry to the conversation."""
-    action_labels = {
-        "summarize": "Action: Summarize",
-        "compare": "Action: Compare",
-        "lit_review": "Action: Literature Review",
-        "gaps": "Action: Research Gaps",
-        "methodology": "Action: Methodology",
-        "findings": "Action: Key Findings",
-    }
-    user_entry = action_labels.get(action_key, f"Action: {action_key}")
+def _generate_and_store_result(
+    result_type: str,
+    target_conv_id: str,
+    doc_ids: List[str],
+    doc_titles: Dict[str, str],
+) -> bool:
+    """Execute backend synthesis for result_type and persist it independently for target_conv_id."""
+    titles_list = [doc_titles.get(d, "Research Paper") for d in doc_ids]
+    try:
+        answer_text = ""
+        citations: List[Dict[str, Any]] = []
 
-    if not doc_ids:
-        conv_store.add_message(conv_id, "user", user_entry)
-        conv_store.add_message(
-            conv_id,
-            "assistant",
-            "Please attach at least one PDF research paper using the **+** button in the chat input below before running this action.",
-        )
-        st.rerun()
+        if result_type == "summary":
+            summaries_md = []
+            seen_cits: Dict[tuple, Dict[str, Any]] = {}
+            for d_id in doc_ids:
+                p_title = doc_titles.get(d_id, "Research Paper")
+                res = summarizer.summarize_paper(d_id, paper_title=p_title)
+                summaries_md.append(_format_summary_markdown(p_title, res))
+                for c in res.get("citations", []):
+                    ckey = (c.get("paper_title"), c.get("page_number"))
+                    if ckey not in seen_cits:
+                        seen_cits[ckey] = c
+            answer_text = "\n\n---\n\n".join(summaries_md)
+            citations = list(seen_cits.values())
 
-    conv_store.add_message(conv_id, "user", user_entry)
+        elif result_type == "comparison":
+            comp_res = comparator.compare_papers(doc_ids, paper_titles=doc_titles)
+            answer_text = (
+                comp_res.get("markdown_report")
+                or comp_res.get("markdown_export")
+                or comp_res.get("raw_response", "")
+            )
+            citations = comp_res.get("citations", [])
 
-    with st.chat_message("user", avatar="🧑‍💻"):
-        st.markdown(user_entry)
+        elif result_type == "literature_review":
+            lit_res = research_tools.generate_literature_review(doc_ids)
+            answer_text = lit_res.get("review_markdown", "")
+            citations = lit_res.get("citations", [])
 
-    with st.chat_message("assistant", avatar="🎓"):
-        with st.spinner("Analyzing uploaded research paper(s)..."):
-            try:
-                answer_text = ""
-                citations: List[Dict[str, Any]] = []
-
-                if action_key == "summarize":
-                    summaries_md = []
-                    seen_cits: Dict[tuple, Dict[str, Any]] = {}
-                    for d_id in doc_ids:
-                        p_title = doc_titles.get(d_id, "Research Paper")
-                        res = summarizer.summarize_paper(d_id, paper_title=p_title)
-                        summaries_md.append(_format_summary_markdown(p_title, res))
-                        for c in res.get("citations", []):
-                            ckey = (c.get("paper_title"), c.get("page_number"))
-                            if ckey not in seen_cits:
-                                seen_cits[ckey] = c
-                    answer_text = "\n\n---\n\n".join(summaries_md)
-                    citations = list(seen_cits.values())
-
-                elif action_key == "compare":
-                    if len(doc_ids) < 2:
-                        answer_text = (
-                            "Comparative analysis requires at least **two** research papers in this conversation. "
-                            "Please attach another PDF using the **+** button inside the chat input below."
-                        )
-                    else:
-                        comp_res = comparator.compare_papers(doc_ids, paper_titles=doc_titles)
-                        answer_text = (
-                            comp_res.get("markdown_report")
-                            or comp_res.get("markdown_export")
-                            or comp_res.get("raw_response", "")
-                        )
-                        citations = comp_res.get("citations", [])
-
-                elif action_key == "lit_review":
-                    lit_res = research_tools.generate_literature_review(doc_ids)
-                    answer_text = lit_res.get("review_markdown", "")
-                    citations = lit_res.get("citations", [])
-
-                elif action_key == "gaps":
-                    if len(doc_ids) >= 2:
-                        gaps_res = insights_engine.generate_insights(doc_ids, paper_titles=doc_titles)
-                        answer_text = gaps_res.get("markdown_report", "")
-                        citations = gaps_res.get("citations", [])
-                    else:
-                        gap_query = (
-                            "Identify the research gaps supported by this paper. "
-                            "Organize the response strictly into two clear sections: "
-                            "(1) Explicitly Stated Limitations & Future Directions (with exact [Paper Title, Page N] citations), and "
-                            "(2) Inferred Research Gaps derived from the methodology, scope, and constraints."
-                        )
-                        gap_res = rag_pipeline.answer_question(
-                            query=gap_query,
-                            document_id=doc_ids[0],
-                        )
-                        answer_text = gap_res.get("answer", "")
-                        citations = gap_res.get("citations", [])
-
-                elif action_key == "methodology":
-                    meth_sections = []
-                    seen_cits: Dict[tuple, Dict[str, Any]] = {}
-                    for d_id in doc_ids:
-                        p_title = doc_titles.get(d_id, "Research Paper")
-                        meth_res = research_tools.explain_methodology(d_id, beginner_friendly=False)
-                        header = f"### Methodology Analysis: *{p_title}*\n\n" if len(doc_ids) > 1 else ""
-                        meth_sections.append(header + meth_res.get("explanation_markdown", ""))
-                        for c in meth_res.get("citations", []):
-                            ckey = (c.get("paper_title"), c.get("page_number"))
-                            if ckey not in seen_cits:
-                                seen_cits[ckey] = c
-                    answer_text = "\n\n---\n\n".join(meth_sections)
-                    citations = list(seen_cits.values())
-
-                elif action_key == "findings":
-                    find_res = rag_pipeline.answer_question(
-                        query=(
-                            "Extract and synthesize the major scientific findings, empirical results, "
-                            "performance metrics, and primary contributions established in the uploaded paper(s)."
-                        ),
-                        filter_doc_ids=doc_ids if len(doc_ids) > 1 else None,
-                        document_id=doc_ids[0] if len(doc_ids) == 1 else None,
-                    )
-                    answer_text = find_res.get("answer", "")
-                    citations = find_res.get("citations", [])
-
-                conv_store.add_message(
-                    conversation_id=conv_id,
-                    role="assistant",
-                    content=answer_text,
-                    citations=citations,
+        elif result_type == "research_gaps":
+            if len(doc_ids) >= 2:
+                gaps_res = insights_engine.generate_insights(doc_ids, paper_titles=doc_titles)
+                answer_text = gaps_res.get("markdown_report", "")
+                citations = gaps_res.get("citations", [])
+            else:
+                gap_query = (
+                    "Identify the research gaps supported by this paper. "
+                    "Organize the response strictly into two clear sections: "
+                    "(1) Explicitly Stated Limitations & Future Directions (with exact [Paper Title, Page N] citations), and "
+                    "(2) Inferred Research Gaps derived from the methodology, scope, and constraints."
                 )
+                gap_res = rag_pipeline.answer_question(query=gap_query, document_id=doc_ids[0])
+                answer_text = gap_res.get("answer", "")
+                citations = gap_res.get("citations", [])
+
+        elif result_type == "methodology":
+            meth_sections = []
+            seen_cits = {}
+            for d_id in doc_ids:
+                p_title = doc_titles.get(d_id, "Research Paper")
+                meth_res = research_tools.explain_methodology(d_id, beginner_friendly=False)
+                header = f"### {p_title}\n\n" if len(doc_ids) > 1 else ""
+                meth_sections.append(header + meth_res.get("explanation_markdown", ""))
+                for c in meth_res.get("citations", []):
+                    ckey = (c.get("paper_title"), c.get("page_number"))
+                    if ckey not in seen_cits:
+                        seen_cits[ckey] = c
+            answer_text = "\n\n---\n\n".join(meth_sections)
+            citations = list(seen_cits.values())
+
+        elif result_type == "key_findings":
+            find_res = rag_pipeline.answer_question(
+                query=(
+                    "Extract and synthesize the major scientific findings, empirical results, "
+                    "performance metrics, and primary contributions established in the uploaded paper(s)."
+                ),
+                filter_doc_ids=doc_ids if len(doc_ids) > 1 else None,
+                document_id=doc_ids[0] if len(doc_ids) == 1 else None,
+            )
+            answer_text = find_res.get("answer", "")
+            citations = find_res.get("citations", [])
+
+        conv_store.save_research_result(
+            conversation_id=target_conv_id,
+            result_type=result_type,
+            content=answer_text,
+            document_ids=doc_ids,
+            paper_titles=titles_list,
+            citations=citations,
+        )
+        return True
+
+    except APIKeyMissingError:
+        st.error("🔑 API key missing. Please configure `GROQ_API_KEY` in your `.env` file.")
+    except ModelNotFoundError as exc:
+        st.error(f"❌ Model unavailable: {exc}")
+    except AuthenticationError as exc:
+        st.error(f"🔑 Authentication failed: {exc}")
+    except RateLimitError as exc:
+        st.error(f"⏳ Rate limit reached: {exc}")
+    except LLMError as exc:
+        st.error(f"❌ AI generation error: {exc}")
+    except Exception as exc:
+        st.error(f"❌ Analysis error: {exc}")
+    return False
+
+
+# -----------------------------------------------------------------------------
+# 8. Render Active Page (Chat Tab OR Dedicated Research Result Page)
+# -----------------------------------------------------------------------------
+RESULT_PAGE_META = {
+    "summary": ("Structured Paper Summary", "Executive overview and structured dimensions across uploaded paper(s)."),
+    "comparison": ("Multi-Paper Comparative Analysis", "Side-by-side comparison across objectives, methodology, algorithms, datasets, results, contributions, and limitations."),
+    "literature_review": ("Academic Literature Review", "Connected synthesis across the uploaded research papers."),
+    "research_gaps": ("Research Gaps Analysis", "Explicitly stated limitations and future directions separated from AI-inferred opportunities."),
+    "methodology": ("Methodology & Technical Analysis", "Detailed breakdown of methodologies, models, algorithms, datasets, and experimental setup."),
+    "key_findings": ("Key Findings & Contributions", "Major empirical outcomes, benchmarks, and scientific contributions."),
+}
+
+active_tab: str = st.session_state["active_tab"]
+
+if active_tab == "chat":
+    # ---- CHAT TAB: Conversation Feed + Fixed Bottom Input ----
+    if not messages:
+        st.markdown(
+            """
+            <div class="welcome-wrap">
+                <div class="welcome-title">ResearchMate AI</div>
+                <div class="welcome-subtitle">Your AI-powered research assistant.</div>
+                <div class="welcome-desc">
+                    Upload your research papers and ask questions, summarize findings,
+                    compare studies, or explore research gaps.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        with st.container(height=540, border=False, autoscroll=True, key="chat_scroll_feed"):
+            for msg in messages:
+                avatar = "🧑‍💻" if msg["role"] == "user" else "🎓"
+                with st.chat_message(msg["role"], avatar=avatar):
+                    st.markdown(msg["content"])
+                    if msg["role"] == "assistant":
+                        _render_citations(msg.get("citations", []))
+
+    # Fixed bottom chat input + compact attachment chips (Exclusive to Chat tab)
+    with st.bottom:
+        if conv_docs:
+            with st.container(horizontal=True, wrap=True, gap="small", key="attachment_strip"):
+                for doc in conv_docs:
+                    d_id = doc["document_id"]
+                    d_title = doc["paper_title"]
+                    short_name = d_title if len(d_title) <= 28 else d_title[:25] + "…"
+                    if st.button(
+                        f"📄 {short_name}  ·  Ready  ✕",
+                        key=f"detach_{conv_id}_{d_id}",
+                        help=f"Click to remove '{d_title}' from this conversation",
+                    ):
+                        conv_store.remove_document(conv_id, d_id)
+                        if not conv_store.is_document_attached_anywhere(d_id):
+                            try:
+                                doc_manager.delete_paper(d_id)
+                            except Exception:
+                                pass
+                        st.rerun()
+
+        chat_submission = st.chat_input(
+            placeholder="Ask anything about your research papers...",
+            accept_file="multiple",
+            file_type=["pdf"],
+            key="main_chat_input",
+        )
+
+    if chat_submission:
+        submitted_text = (chat_submission.text or "").strip()
+        submitted_files = list(getattr(chat_submission, "files", []) or [])
+
+        if submitted_files:
+            newly_added = _ingest_uploaded_files(submitted_files, conv_id)
+            conv_docs = conv_store.get_conversation_documents(conv_id)
+            conv_doc_ids = [d["document_id"] for d in conv_docs]
+            conv_doc_titles = {d["document_id"]: d["paper_title"] for d in conv_docs}
+
+            if not submitted_text:
+                if newly_added:
+                    conv_store.add_message(conv_id, "user", f"Uploaded {', '.join(newly_added)}.")
                 st.rerun()
 
-            except APIKeyMissingError:
-                st.error("🔑 API key missing. Please configure `GROQ_API_KEY` in your `.env` file.")
-            except ModelNotFoundError as exc:
-                st.error(f"❌ Model unavailable: {exc}")
-            except AuthenticationError as exc:
-                st.error(f"🔑 Authentication failed: {exc}")
-            except RateLimitError as exc:
-                st.error(f"⏳ Rate limit reached: {exc}")
-            except LLMError as exc:
-                st.error(f"❌ AI generation error: {exc}")
-            except Exception as exc:
-                st.error(f"❌ Analysis error: {exc}")
+        if submitted_text:
+            user_display = (
+                f"📎 [{', '.join(f.name for f in submitted_files)}]\n\n{submitted_text}"
+                if submitted_files
+                else submitted_text
+            )
+            conv_store.add_message(conv_id, "user", user_display)
 
-
-# -----------------------------------------------------------------------------
-# 7. Main Conversation Feed / Minimal Welcome Screen
-# -----------------------------------------------------------------------------
-pending_action = st.session_state.pending_action
-
-if not messages and not pending_action:
-    st.markdown(
-        """
-        <div class="welcome-wrap">
-            <div class="welcome-title">ResearchMate AI</div>
-            <div class="welcome-subtitle">Your AI-powered research assistant.</div>
-            <div class="welcome-desc">
-                Upload your research papers and ask questions, summarize findings,
-                compare studies, or explore research gaps.
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-else:
-    with st.container(height=540, border=False, autoscroll=True, key="chat_scroll_feed"):
-        for msg in messages:
-            avatar = "🧑‍💻" if msg["role"] == "user" else "🎓"
-            with st.chat_message(msg["role"], avatar=avatar):
-                st.markdown(msg["content"])
-                if msg["role"] == "assistant":
-                    _render_citations(msg.get("citations", []))
-
-# -----------------------------------------------------------------------------
-# 8. Fixed Bottom Input Container (Attachment Chips + Integrated Upload Input)
-# -----------------------------------------------------------------------------
-with st.bottom:
-    if conv_docs:
-        with st.container(horizontal=True, wrap=True, gap="small", key="attachment_strip"):
-            for doc in conv_docs:
-                d_id = doc["document_id"]
-                d_title = doc["paper_title"]
-                short_name = d_title if len(d_title) <= 28 else d_title[:25] + "…"
-                if st.button(
-                    f"📄 {short_name}  ·  Ready  ✕",
-                    key=f"detach_{conv_id}_{d_id}",
-                    help=f"Click to remove '{d_title}' from this conversation",
-                ):
-                    conv_store.remove_document(conv_id, d_id)
-                    if not conv_store.is_document_attached_anywhere(d_id):
-                        try:
-                            doc_manager.delete_paper(d_id)
-                        except Exception:
-                            pass
-                    st.rerun()
-
-    chat_submission = st.chat_input(
-        placeholder="Ask anything about your research papers...",
-        accept_file="multiple",
-        file_type=["pdf"],
-        key="main_chat_input",
-    )
-
-# -----------------------------------------------------------------------------
-# 9. Dispatch Selected Action OR Chat Submission (Files + Question)
-# -----------------------------------------------------------------------------
-if pending_action:
-    st.session_state.pending_action = None
-    _execute_research_action(pending_action, conv_doc_ids, conv_doc_titles)
-
-elif chat_submission:
-    submitted_text = (chat_submission.text or "").strip()
-    submitted_files = list(getattr(chat_submission, "files", []) or [])
-
-    if submitted_files:
-        newly_added = _ingest_uploaded_files(submitted_files, conv_id)
-        # Refresh conversation's attached documents
-        conv_docs = conv_store.get_conversation_documents(conv_id)
-        conv_doc_ids = [d["document_id"] for d in conv_docs]
-        conv_doc_titles = {d["document_id"]: d["paper_title"] for d in conv_docs}
-
-        if not submitted_text:
-            if newly_added:
-                conv_store.add_message(conv_id, "user", f"Uploaded {', '.join(newly_added)}.")
-            st.rerun()
-
-    if submitted_text:
-        user_display = (
-            f"📎 [{', '.join(f.name for f in submitted_files)}]\n\n{submitted_text}"
-            if submitted_files
-            else submitted_text
-        )
-        conv_store.add_message(conv_id, "user", user_display)
-
-        with st.chat_message("user", avatar="🧑‍💻"):
-            st.markdown(user_display)
-
-        if not conv_doc_ids:
-            with st.chat_message("assistant", avatar="🎓"):
-                reply = "Please attach at least one PDF research paper using the **+** button in the chat input below so I can answer with grounded citations."
-                st.markdown(reply)
+            if not conv_doc_ids:
+                reply = (
+                    "Please attach at least one PDF research paper using the **+** button "
+                    "in the chat input below so I can answer with grounded citations."
+                )
                 conv_store.add_message(conv_id, "assistant", reply)
                 st.rerun()
-        else:
-            with st.chat_message("assistant", avatar="🎓"):
+            else:
                 with st.spinner("Searching attached paper(s) and generating grounded response..."):
                     try:
                         recent_msgs = conv_store.get_messages(conv_id)[-8:]
@@ -720,14 +764,11 @@ elif chat_submission:
                             filter_doc_ids=conv_doc_ids if len(conv_doc_ids) > 1 else None,
                             document_id=conv_doc_ids[0] if len(conv_doc_ids) == 1 else None,
                         )
-                        answer_text = rag_res.get("answer", "")
-                        citations = rag_res.get("citations", [])
-
                         conv_store.add_message(
                             conversation_id=conv_id,
                             role="assistant",
-                            content=answer_text,
-                            citations=citations,
+                            content=rag_res.get("answer", ""),
+                            citations=rag_res.get("citations", []),
                         )
                         st.rerun()
                     except APIKeyMissingError:
@@ -742,3 +783,82 @@ elif chat_submission:
                         st.error(f"❌ AI generation error: {exc}")
                     except Exception as exc:
                         st.error(f"❌ Analysis error: {exc}")
+
+else:
+    # ---- DEDICATED RESEARCH RESULT PAGE (No Chat Input Here) ----
+    page_title, page_desc = RESULT_PAGE_META.get(
+        active_tab, ("Research Result", "Dedicated analysis view.")
+    )
+    stored_result = conv_store.get_research_result(conv_id, active_tab)
+
+    header_col, action_col = st.columns([5, 1.4], vertical_alignment="center")
+    with header_col:
+        st.markdown(f"### {page_title}")
+        if conv_doc_ids:
+            papers_str = ", ".join(f"`{conv_doc_titles[d]}`" for d in conv_doc_ids)
+            st.markdown(f'<div class="result-meta">Current papers: {papers_str}</div>', unsafe_allow_html=True)
+        else:
+            st.markdown(f'<div class="result-meta">{page_desc}</div>', unsafe_allow_html=True)
+
+    with action_col:
+        can_generate = (
+            len(conv_doc_ids) >= 2 if active_tab == "comparison" else len(conv_doc_ids) >= 1
+        )
+        if stored_result and can_generate:
+            if st.button("🔄 Regenerate", key=f"regen_{active_tab}", use_container_width=True):
+                with st.spinner(f"Updating {page_title}..."):
+                    if _generate_and_store_result(active_tab, conv_id, conv_doc_ids, conv_doc_titles):
+                        st.rerun()
+
+    # Case 1: No papers attached yet and no stored result
+    if not conv_doc_ids and not stored_result:
+        st.info(
+            "No research papers are attached to this conversation yet. "
+            "Switch to the **Chat** tab and attach one or more PDFs using the **+** button inside the chat input."
+        )
+
+    # Case 2: Comparison requested with fewer than 2 papers and no stored comparison
+    elif active_tab == "comparison" and len(conv_doc_ids) < 2 and not stored_result:
+        st.info(
+            "Multi-paper comparison requires at least **two** uploaded research papers in this conversation. "
+            "Please return to the **Chat** tab and upload a second PDF."
+        )
+
+    # Case 3: No stored result yet, requirements met -> generate automatically & store independently
+    elif stored_result is None and can_generate:
+        with st.spinner(f"Generating {page_title}..."):
+            if _generate_and_store_result(active_tab, conv_id, conv_doc_ids, conv_doc_titles):
+                st.rerun()
+
+    # Case 4: Stored result exists -> check document freshness and display cleanly
+    elif stored_result is not None:
+        saved_ids = sorted(stored_result.get("document_ids", []))
+        current_ids = sorted(conv_doc_ids)
+        is_outdated = saved_ids != current_ids
+
+        if is_outdated:
+            old_titles = stored_result.get("paper_titles") or stored_result.get("document_ids", [])
+            old_str = ", ".join(old_titles) if old_titles else "previous documents"
+            warn_col, btn_col = st.columns([4.5, 1.8], vertical_alignment="center")
+            with warn_col:
+                st.warning(
+                    f"**Outdated Result:** This {page_title.lower()} was generated for `{old_str}`. "
+                    "Your attached papers have changed since then."
+                )
+            with btn_col:
+                if can_generate:
+                    if st.button(
+                        "Regenerate Now",
+                        key=f"regen_outdated_{active_tab}",
+                        type="primary",
+                        use_container_width=True,
+                    ):
+                        with st.spinner(f"Regenerating {page_title} for current papers..."):
+                            if _generate_and_store_result(active_tab, conv_id, conv_doc_ids, conv_doc_titles):
+                                st.rerun()
+                else:
+                    st.caption("Attach required papers in Chat to regenerate.")
+
+        with st.container(height=580, border=True, key="result_scroll_area"):
+            st.markdown(stored_result.get("content", ""))
+            _render_citations(stored_result.get("citations", []), label="Verified Source Citations")

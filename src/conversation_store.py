@@ -84,10 +84,28 @@ class ConversationStore:
                 """
             )
             cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS conversation_results (
+                    conversation_id TEXT NOT NULL,
+                    result_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    citations TEXT,
+                    document_ids TEXT NOT NULL,
+                    paper_titles TEXT,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (conversation_id, result_type),
+                    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                )
+                """
+            )
+            cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)"
             )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_conv_docs ON conversation_documents(conversation_id)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_conv_results ON conversation_results(conversation_id)"
             )
             conn.commit()
 
@@ -347,6 +365,121 @@ class ConversationStore:
             cursor = conn.cursor()
             cursor.execute("SELECT 1 FROM conversation_documents LIMIT 1")
             return cursor.fetchone() is not None
+
+    # -------------------------------------------------------------------------
+    # Per-Conversation Separate Research Result Operations
+    # -------------------------------------------------------------------------
+
+    def save_research_result(
+        self,
+        conversation_id: str,
+        result_type: str,
+        content: str,
+        document_ids: List[str],
+        paper_titles: Optional[List[str]] = None,
+        citations: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Store or replace an independent research result for a dedicated page/tab."""
+        if not self.get_conversation(conversation_id):
+            self.create_conversation(title="New Research Chat", conversation_id=conversation_id)
+
+        now = datetime.utcnow().isoformat()
+        doc_ids_json = json.dumps(list(document_ids))
+        titles_json = json.dumps(list(paper_titles or []))
+        citations_json = json.dumps(citations or [])
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO conversation_results
+                    (conversation_id, result_type, content, citations, document_ids, paper_titles, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(conversation_id, result_type) DO UPDATE SET
+                    content = excluded.content,
+                    citations = excluded.citations,
+                    document_ids = excluded.document_ids,
+                    paper_titles = excluded.paper_titles,
+                    updated_at = excluded.updated_at
+                """,
+                (conversation_id, result_type, content, citations_json, doc_ids_json, titles_json, now),
+            )
+            conn.commit()
+
+        return {
+            "conversation_id": conversation_id,
+            "result_type": result_type,
+            "content": content,
+            "citations": citations or [],
+            "document_ids": list(document_ids),
+            "paper_titles": list(paper_titles or []),
+            "updated_at": now,
+        }
+
+    def get_research_result(
+        self, conversation_id: str, result_type: str
+    ) -> Optional[Dict[str, Any]]:
+        """Retrieve a single stored research result for a conversation."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT conversation_id, result_type, content, citations, document_ids, paper_titles, updated_at
+                FROM conversation_results
+                WHERE conversation_id = ? AND result_type = ?
+                """,
+                (conversation_id, result_type),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            for field in ("citations", "document_ids", "paper_titles"):
+                try:
+                    item[field] = json.loads(item[field] or "[]")
+                except Exception:
+                    item[field] = []
+            return item
+
+    def get_all_research_results(self, conversation_id: str) -> Dict[str, Dict[str, Any]]:
+        """Retrieve all stored research results for a conversation keyed by result_type."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT conversation_id, result_type, content, citations, document_ids, paper_titles, updated_at
+                FROM conversation_results
+                WHERE conversation_id = ?
+                """,
+                (conversation_id,),
+            )
+            results: Dict[str, Dict[str, Any]] = {}
+            for row in cursor.fetchall():
+                item = dict(row)
+                for field in ("citations", "document_ids", "paper_titles"):
+                    try:
+                        item[field] = json.loads(item[field] or "[]")
+                    except Exception:
+                        item[field] = []
+                results[item["result_type"]] = item
+            return results
+
+    def get_or_create_fresh_empty_conversation(self) -> str:
+        """
+        Return a fresh, completely empty New Research Chat conversation.
+        Reuses an already-empty placeholder chat (0 messages, 0 docs, 0 results)
+        to avoid duplicate empty entries on repeated logins, or creates a new one.
+        """
+        for conv in self.list_conversations():
+            cid = conv["id"]
+            if (
+                conv.get("title") in ("New Research Chat", "New Chat")
+                and not self.get_messages(cid)
+                and not self.get_conversation_documents(cid)
+                and not self.get_all_research_results(cid)
+            ):
+                return cid
+        return self.create_conversation(title="New Research Chat")
 
     # -------------------------------------------------------------------------
     # Saved Insights Operations
