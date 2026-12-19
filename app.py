@@ -11,10 +11,14 @@ Features:
 - Integrated PDF upload inside the Chat tab's bottom chat input
 """
 
+from pathlib import Path
 from typing import Any, Dict, List
+from dotenv import load_dotenv
 import streamlit as st
 
-from src.auth import authenticate_user
+load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env", override=True)
+
+from src.auth import authenticate_user, normalize_email
 from src.comparator import PaperComparator
 from src.conversation_store import ConversationStore
 from src.document_manager import DocumentManager, ScannedPDFError
@@ -257,7 +261,7 @@ _migrate_legacy_attachments_once()
 # 3. Authentication Gate (Must Succeed Before Any Workspace Renders)
 # -----------------------------------------------------------------------------
 def _render_login_page() -> None:
-    """Render clean password-protected login screen and halt execution."""
+    """Render clean email and password login screen and halt execution."""
     st.markdown(
         """
         <style>
@@ -302,18 +306,29 @@ def _render_login_page() -> None:
                 unsafe_allow_html=True,
             )
 
-            with st.form("login_form", clear_on_submit=True):
-                candidate_pw = st.text_input(
-                    "Password",
-                    type="password",
-                    placeholder="Enter access password",
-                    key="login_password_field",
-                )
-                login_submitted = st.form_submit_button(
-                    "Login",
-                    type="primary",
-                    use_container_width=True,
-                )
+            candidate_email = st.text_input(
+                "Email Address",
+                placeholder="your-email@example.com",
+                key="login_email_field",
+            )
+            show_pw = bool(st.session_state.get("login_show_pw", False))
+            candidate_pw = st.text_input(
+                "Password",
+                type="default" if show_pw else "password",
+                placeholder="Enter access password",
+                key="login_password_field",
+            )
+            st.checkbox(
+                "Show password",
+                value=show_pw,
+                key="login_show_pw",
+            )
+            login_submitted = st.button(
+                "Login",
+                type="primary",
+                use_container_width=True,
+                key="login_submit_btn",
+            )
 
             if login_submitted:
                 try:
@@ -321,13 +336,19 @@ def _render_login_page() -> None:
                 except Exception:
                     secrets_obj = None
 
-                is_valid, error_msg = authenticate_user(candidate_pw, st_secrets=secrets_obj)
+                is_valid, error_msg = authenticate_user(
+                    candidate_email,
+                    candidate_pw,
+                    st_secrets=secrets_obj,
+                )
                 if is_valid:
                     st.session_state["authenticated"] = True
+                    st.session_state["authenticated_email"] = normalize_email(candidate_email)
                     # Always open a fresh, empty New Chat right after login
                     st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation()
                     st.session_state["active_tab"] = "chat"
-                    st.session_state.pop("login_password_field", None)
+                    for field_key in ("login_email_field", "login_password_field", "login_show_pw"):
+                        st.session_state.pop(field_key, None)
                     st.rerun()
                 else:
                     st.error(error_msg)
@@ -402,8 +423,19 @@ with st.sidebar:
                 st.rerun()
 
     st.markdown("---")
+    signed_in_email = st.session_state.get("authenticated_email", "")
+    if signed_in_email:
+        st.caption(f"Signed in as {signed_in_email}")
     if st.button("🚪 Logout", key="btn_logout", use_container_width=True):
-        for key in ("authenticated", "conversation_id", "active_tab", "login_password_field"):
+        for key in (
+            "authenticated",
+            "authenticated_email",
+            "conversation_id",
+            "active_tab",
+            "login_email_field",
+            "login_password_field",
+            "login_show_pw",
+        ):
             st.session_state.pop(key, None)
         st.rerun()
 

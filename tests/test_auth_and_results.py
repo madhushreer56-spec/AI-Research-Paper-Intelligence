@@ -6,7 +6,13 @@ Unit and Integration Tests for:
 4. Conversation isolation across messages, papers, and results.
 """
 
-from src.auth import authenticate_user, hash_password, verify_password_against_hash
+from src.auth import (
+    authenticate_user,
+    hash_password,
+    normalize_email,
+    verify_email_against_configured,
+    verify_password_against_hash,
+)
 from src.conversation_store import ConversationStore
 
 
@@ -20,31 +26,105 @@ def test_hash_and_verify_password_pbkdf2():
     assert verify_password_against_hash("", stored) is False
 
 
-def test_authenticate_user_env_hash(monkeypatch):
-    """Verify authenticate_user reads APP_PASSWORD_HASH from environment securely."""
+def test_email_normalization_and_verification():
+    """Verify email normalization handles whitespace/casing and validates exact matches."""
+    assert normalize_email("  Researcher@Example.COM ") == "researcher@example.com"
+    assert verify_email_against_configured("Researcher@Example.COM", "researcher@example.com") is True
+    assert verify_email_against_configured("other@example.com", "researcher@example.com") is False
+    assert verify_email_against_configured("", "researcher@example.com") is False
+
+
+def test_authenticate_user_email_and_password(monkeypatch):
+    """Verify authenticate_user validates APP_EMAIL and APP_PASSWORD_HASH together."""
+    monkeypatch.setenv("APP_EMAIL", "researcher@researchmate.ai")
     monkeypatch.setenv("APP_PASSWORD_HASH", hash_password("CorrectHorseBattery"))
     monkeypatch.delenv("APP_PASSWORD", raising=False)
 
-    ok, err = authenticate_user("CorrectHorseBattery")
+    # Correct email (with casing/whitespace normalization) and password
+    ok, err = authenticate_user("  Researcher@ResearchMate.AI ", "CorrectHorseBattery")
     assert ok is True
     assert err == ""
 
-    bad_ok, bad_err = authenticate_user("IncorrectPass")
-    assert bad_ok is False
-    assert "Incorrect password" in bad_err
+    # Incorrect email with correct password
+    bad_email_ok, bad_email_err = authenticate_user("wrong@researchmate.ai", "CorrectHorseBattery")
+    assert bad_email_ok is False
+    assert "invalid email address or password" in bad_email_err.lower()
 
-    empty_ok, empty_err = authenticate_user("")
-    assert empty_ok is False
-    assert "enter your password" in empty_err.lower()
+    # Correct email with incorrect password
+    bad_pw_ok, bad_pw_err = authenticate_user("researcher@researchmate.ai", "IncorrectPass")
+    assert bad_pw_ok is False
+    assert "invalid email address or password" in bad_pw_err.lower()
+
+    # Invalid email format
+    fmt_ok, fmt_err = authenticate_user("not-an-email", "CorrectHorseBattery")
+    assert fmt_ok is False
+    assert "valid email" in fmt_err.lower()
+
+    # Empty fields
+    empty_email_ok, empty_email_err = authenticate_user("", "CorrectHorseBattery")
+    assert empty_email_ok is False
+    assert "enter your email" in empty_email_err.lower()
+
+    empty_pw_ok, empty_pw_err = authenticate_user("researcher@researchmate.ai", "")
+    assert empty_pw_ok is False
+    assert "enter your password" in empty_pw_err.lower()
 
 
 def test_authenticate_user_missing_config(monkeypatch):
-    """Verify missing password configuration fails safely without hardcoded password fallback."""
+    """Verify missing APP_EMAIL or APP_PASSWORD_HASH fails safely without fallback."""
+    monkeypatch.delenv("APP_EMAIL", raising=False)
     monkeypatch.delenv("APP_PASSWORD_HASH", raising=False)
     monkeypatch.delenv("APP_PASSWORD", raising=False)
-    ok, err = authenticate_user("anything")
+    ok, err = authenticate_user("researcher@researchmate.ai", "anything")
     assert ok is False
     assert "not configured" in err.lower()
+
+    # Email present, hash missing
+    monkeypatch.setenv("APP_EMAIL", "researcher@researchmate.ai")
+    ok2, err2 = authenticate_user("researcher@researchmate.ai", "anything")
+    assert ok2 is False
+    assert "not configured" in err2.lower()
+
+    # Hash present, email missing
+    monkeypatch.delenv("APP_EMAIL", raising=False)
+    monkeypatch.setenv("APP_PASSWORD_HASH", hash_password("CorrectHorseBattery"))
+    ok3, err3 = authenticate_user("researcher@researchmate.ai", "CorrectHorseBattery")
+    assert ok3 is False
+    assert "not configured" in err3.lower()
+
+
+def test_logout_session_cleanup_and_reauth(monkeypatch):
+    """Verify logout clears session authentication keys and requires fresh login."""
+    monkeypatch.setenv("APP_EMAIL", "researcher@researchmate.ai")
+    monkeypatch.setenv("APP_PASSWORD_HASH", hash_password("SecretPass123"))
+
+    session_state = {
+        "authenticated": True,
+        "authenticated_email": "researcher@researchmate.ai",
+        "conversation_id": "conv_abc",
+        "active_tab": "summary",
+        "login_email_field": "researcher@researchmate.ai",
+        "login_password_field": "SecretPass123",
+        "login_show_pw": True,
+    }
+
+    # Simulate logout key removal performed in sidebar
+    for key in (
+        "authenticated",
+        "authenticated_email",
+        "conversation_id",
+        "active_tab",
+        "login_email_field",
+        "login_password_field",
+        "login_show_pw",
+    ):
+        session_state.pop(key, None)
+
+    assert session_state.get("authenticated", False) is False
+    assert "conversation_id" not in session_state
+    assert "login_password_field" not in session_state
+    ok, _ = authenticate_user("researcher@researchmate.ai", "SecretPass123")
+    assert ok is True
 
 
 def test_fresh_new_chat_always_empty_after_prior_conversations(tmp_path):

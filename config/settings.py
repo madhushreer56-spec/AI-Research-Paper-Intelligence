@@ -57,4 +57,5 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 # ---------------------------------------------------------
 # Authentication Configuration
 # ---------------------------------------------------------
-APP_PASSWORD_HASH = os.getenv("APP_PASSWORD_HASH", "")
+APP_EMAIL = os.getenv("APP_EMAIL", "").strip()
+APP_PASSWORD_HASH = os.getenv("APP_PASSWORD_HASH", "").strip()

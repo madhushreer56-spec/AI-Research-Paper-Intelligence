@@ -1,8 +1,9 @@
 """
 Authentication Utility Module for ResearchMate AI.
 
-Provides salted PBKDF2-SHA256 password hashing and constant-time verification
-without storing or exposing plain-text passwords in source code or session state.
+Provides single-user email and salted PBKDF2-SHA256 password authentication
+with constant-time verification, reading configuration strictly from
+environment variables or Streamlit secrets.
 """
 
 import hashlib
@@ -17,7 +18,24 @@ SALT_BYTES = 16
 HASH_PREFIX = "pbkdf2_sha256"
 
 
-def hash_password(password: str, salt: Optional[bytes] = None, iterations: int = PBKDF2_ITERATIONS) -> str:
+def normalize_email(email: Optional[str]) -> str:
+    """Normalize an email address cleanly for consistent comparison."""
+    return (email or "").strip().lower()
+
+
+def _strip_wrapping_quotes(value: str) -> str:
+    """Remove accidental matching single/double quotes around env values."""
+    cleaned = value.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        return cleaned[1:-1].strip()
+    return cleaned
+
+
+def hash_password(
+    password: str,
+    salt: Optional[bytes] = None,
+    iterations: int = PBKDF2_ITERATIONS,
+) -> str:
     """
     Create a salted PBKDF2-SHA256 hash string for secure storage.
 
@@ -44,7 +62,7 @@ def verify_password_against_hash(candidate: str, stored_hash: str) -> bool:
     if not candidate or not stored_hash:
         return False
 
-    cleaned = stored_hash.strip()
+    cleaned = _strip_wrapping_quotes(stored_hash)
     if cleaned.startswith(f"{HASH_PREFIX}$"):
         parts = cleaned.split("$")
         if len(parts) != 4:
@@ -77,61 +95,88 @@ def verify_password_against_hash(candidate: str, stored_hash: str) -> bool:
     return False
 
 
+def verify_email_against_configured(candidate_email: str, configured_email: str) -> bool:
+    """Compare candidate email against permitted email using constant-time comparison."""
+    cand = normalize_email(candidate_email)
+    conf = normalize_email(configured_email)
+    if not cand or not conf:
+        return False
+    return hmac.compare_digest(cand.encode("utf-8"), conf.encode("utf-8"))
+
+
+def get_configured_email(st_secrets: Optional[object] = None) -> str:
+    """Retrieve permitted single-user email from APP_EMAIL env var or Streamlit secrets."""
+    env_email = _strip_wrapping_quotes(os.getenv("APP_EMAIL", ""))
+    if env_email:
+        return normalize_email(env_email)
+
+    if st_secrets is not None:
+        try:
+            sec_email = _strip_wrapping_quotes(str(st_secrets.get("APP_EMAIL", "")))  # type: ignore[attr-defined]
+            if sec_email:
+                return normalize_email(sec_email)
+        except Exception:
+            pass
+    return ""
+
+
 def get_configured_password_hash(st_secrets: Optional[object] = None) -> str:
     """
-    Retrieve the configured password hash from environment variables or Streamlit secrets.
-    Falls back to hashing APP_PASSWORD in memory if only APP_PASSWORD is provided.
-    Never exposes or logs the plain password.
+    Retrieve the configured password hash from APP_PASSWORD_HASH env var or Streamlit secrets.
+    Rejects template placeholders and never exposes or logs plain passwords.
     """
-    env_hash = os.getenv("APP_PASSWORD_HASH", "").strip()
-    if env_hash and "replace_with" not in env_hash:
+    env_hash = _strip_wrapping_quotes(os.getenv("APP_PASSWORD_HASH", ""))
+    if env_hash and "your_generated_password_hash" not in env_hash and "replace_with" not in env_hash:
         return env_hash
 
     if st_secrets is not None:
         try:
-            sec_hash = str(st_secrets.get("APP_PASSWORD_HASH", "")).strip()  # type: ignore[attr-defined]
-            if sec_hash and "replace_with" not in sec_hash:
+            sec_hash = _strip_wrapping_quotes(str(st_secrets.get("APP_PASSWORD_HASH", "")))  # type: ignore[attr-defined]
+            if sec_hash and "your_generated_password_hash" not in sec_hash and "replace_with" not in sec_hash:
                 return sec_hash
-        except Exception:
-            pass
-
-    # Optional fallback if user placed APP_PASSWORD in .env without pre-hashing
-    env_plain = os.getenv("APP_PASSWORD", "").strip()
-    if env_plain:
-        return hash_password(env_plain)
-
-    if st_secrets is not None:
-        try:
-            sec_plain = str(st_secrets.get("APP_PASSWORD", "")).strip()  # type: ignore[attr-defined]
-            if sec_plain:
-                return hash_password(sec_plain)
         except Exception:
             pass
 
     return ""
 
 
-def authenticate_user(candidate: str, st_secrets: Optional[object] = None) -> Tuple[bool, str]:
+def authenticate_user(
+    email: str,
+    password: str,
+    st_secrets: Optional[object] = None,
+) -> Tuple[bool, str]:
     """
-    Validate a login attempt.
+    Validate a single-user email + password login attempt.
 
     Returns:
-        (is_authenticated, error_message_if_failed)
+        (is_authenticated, validation_or_error_message)
     """
-    if not candidate:
+    clean_email = normalize_email(email)
+    if not clean_email:
+        return False, "Please enter your email address."
+
+    if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        return False, "Please enter a valid email address."
+
+    if not password:
         return False, "Please enter your password."
 
+    configured_email = get_configured_email(st_secrets=st_secrets)
     stored_hash = get_configured_password_hash(st_secrets=st_secrets)
-    if not stored_hash:
+
+    if not configured_email or not stored_hash:
         return (
             False,
-            "Authentication is not configured. Set APP_PASSWORD_HASH in your .env file.",
+            "Authentication is not configured. Please set APP_EMAIL and APP_PASSWORD_HASH in your .env file.",
         )
 
-    if verify_password_against_hash(candidate, stored_hash):
+    email_ok = verify_email_against_configured(clean_email, configured_email)
+    password_ok = verify_password_against_hash(password, stored_hash)
+
+    if email_ok and password_ok:
         return True, ""
 
-    return False, "Incorrect password. Please try again."
+    return False, "Invalid email address or password. Please try again."
 
 
 if __name__ == "__main__":
