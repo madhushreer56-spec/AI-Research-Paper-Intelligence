@@ -53,9 +53,3 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-
-# ---------------------------------------------------------
-# Authentication Configuration
-# ---------------------------------------------------------
-APP_EMAIL = os.getenv("APP_EMAIL", "").strip()
-APP_PASSWORD_HASH = os.getenv("APP_PASSWORD_HASH", "").strip()

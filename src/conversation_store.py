@@ -1,8 +1,8 @@
 """
-Conversation and Insights Persistence Store.
+Conversation, User Account, and Insights Persistence Store.
 
-Provides persistent SQLite-backed storage for ResearchMate AI conversations,
-chat messages, citations, and saved research insights.
+Provides persistent SQLite-backed storage for ResearchMate AI user accounts,
+conversations, chat messages, attached documents, research results, and saved insights.
 """
 
 import json
@@ -16,7 +16,7 @@ from config.settings import CONVERSATION_DB_PATH
 
 
 class ConversationStore:
-    """Manages persistent SQLite storage for conversations and research insights."""
+    """Manages persistent SQLite storage for users, conversations, and research results."""
 
     def __init__(self, db_path: Optional[Path] = None):
         """Initialize the store and establish the SQLite schema."""
@@ -31,20 +31,46 @@ class ConversationStore:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _ensure_column(
+        self, conn: sqlite3.Connection, table_name: str, column_name: str, definition: str
+    ) -> None:
+        """Safely migrate an existing SQLite table by adding a column if absent."""
+        cursor = conn.cursor()
+        cursor.execute(f"PRAGMA table_info({table_name})")
+        existing_cols = {row["name"] for row in cursor.fetchall()}
+        if column_name not in existing_cols:
+            cursor.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}")
+
     def _init_db(self) -> None:
-        """Create necessary tables if they do not exist."""
+        """Create necessary tables and run non-destructive migrations."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                CREATE TABLE IF NOT EXISTS conversations (
-                    id TEXT PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id TEXT PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    password_hash TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    title TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                )
+                """
+            )
+            self._ensure_column(conn, "conversations", "user_id", "TEXT")
+
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS messages (
@@ -62,14 +88,18 @@ class ConversationStore:
                 """
                 CREATE TABLE IF NOT EXISTS saved_insights (
                     id TEXT PRIMARY KEY,
+                    user_id TEXT,
                     title TEXT NOT NULL,
                     insight_type TEXT NOT NULL,
                     content TEXT NOT NULL,
                     doc_ids TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
                 )
                 """
             )
+            self._ensure_column(conn, "saved_insights", "user_id", "TEXT")
+
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS conversation_documents (
@@ -99,6 +129,15 @@ class ConversationStore:
                 """
             )
             cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id)"
+            )
+            cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)"
             )
             cursor.execute(
@@ -107,76 +146,258 @@ class ConversationStore:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_conv_results ON conversation_results(conversation_id)"
             )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_saved_insights_user ON saved_insights(user_id)"
+            )
             conn.commit()
 
     # -------------------------------------------------------------------------
-    # Conversation Operations
+    # User Account Operations
     # -------------------------------------------------------------------------
 
+    def create_user(
+        self,
+        full_name: str,
+        email: str,
+        username: str,
+        password_hash: str,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Persist a new registered user account and return safe profile fields."""
+        uid = user_id or f"usr_{uuid.uuid4().hex[:12]}"
+        now = datetime.utcnow().isoformat()
+        clean_name = full_name.strip()
+        clean_email = email.strip().lower()
+        clean_username = username.strip()
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO users (user_id, full_name, email, username, password_hash, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (uid, clean_name, clean_email, clean_username, password_hash, now),
+            )
+            conn.commit()
+
+        return {
+            "user_id": uid,
+            "full_name": clean_name,
+            "email": clean_email,
+            "username": clean_username,
+            "created_at": now,
+        }
+
+    def get_user_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a user record (excluding password_hash) by user_id."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT user_id, full_name, email, username, created_at
+                FROM users
+                WHERE user_id = ?
+                """,
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a user record (including password_hash for verification) by email."""
+        clean_email = (email or "").strip().lower()
+        if not clean_email:
+            return None
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT user_id, full_name, email, username, password_hash, created_at
+                FROM users
+                WHERE LOWER(email) = LOWER(?)
+                """,
+                (clean_email,),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a user record (including password_hash for verification) by username."""
+        clean_username = (username or "").strip()
+        if not clean_username:
+            return None
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT user_id, full_name, email, username, password_hash, created_at
+                FROM users
+                WHERE LOWER(username) = LOWER(?)
+                """,
+                (clean_username,),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def get_user_by_identifier(self, identifier: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a user record by either registered email or username."""
+        clean = (identifier or "").strip()
+        if not clean:
+            return None
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT user_id, full_name, email, username, password_hash, created_at
+                FROM users
+                WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)
+                LIMIT 1
+                """,
+                (clean, clean),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    # -------------------------------------------------------------------------
+    # Conversation Operations (Scoped by user_id when provided)
+    # -------------------------------------------------------------------------
+
+    def _get_conversation_raw(self, conversation_id: str) -> Optional[Dict[str, Any]]:
+        """Internal lookup without user filtering to verify ownership before mutations."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id, user_id, title, created_at, updated_at FROM conversations WHERE id = ?",
+                (conversation_id,),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def _assert_conversation_access(
+        self, conversation_id: str, user_id: Optional[str], default_title: str = "New Research Chat"
+    ) -> None:
+        """
+        Ensure conversation_id exists and belongs to user_id (if user_id is specified).
+        Raises PermissionError if conversation_id belongs to a different user or is unowned.
+        """
+        existing = self._get_conversation_raw(conversation_id)
+        if existing is None:
+            self.create_conversation(
+                title=default_title,
+                conversation_id=conversation_id,
+                user_id=user_id,
+            )
+            return
+        if user_id is not None and existing.get("user_id") != user_id:
+            raise PermissionError("Access denied: conversation belongs to another user.")
+
     def create_conversation(
-        self, title: str = "New Research Chat", conversation_id: Optional[str] = None
+        self,
+        title: str = "New Research Chat",
+        conversation_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> str:
-        """Create a new conversation session."""
+        """Create a new conversation session owned by user_id (when specified)."""
         conv_id = conversation_id or f"conv_{uuid.uuid4().hex[:12]}"
         now = datetime.utcnow().isoformat()
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO conversations (id, title, created_at, updated_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO conversations (id, user_id, title, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (conv_id, title.strip() or "New Research Chat", now, now),
+                (conv_id, user_id, title.strip() or "New Research Chat", now, now),
             )
             conn.commit()
         return conv_id
 
-    def list_conversations(self) -> List[Dict[str, Any]]:
-        """List all conversations ordered by last updated descending."""
+    def list_conversations(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """List conversations ordered by last updated descending (scoped to user_id when provided)."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT id, title, created_at, updated_at
-                FROM conversations
-                ORDER BY updated_at DESC
-                """
-            )
+            if user_id is not None:
+                cursor.execute(
+                    """
+                    SELECT id, user_id, title, created_at, updated_at
+                    FROM conversations
+                    WHERE user_id = ?
+                    ORDER BY updated_at DESC
+                    """,
+                    (user_id,),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT id, user_id, title, created_at, updated_at
+                    FROM conversations
+                    ORDER BY updated_at DESC
+                    """
+                )
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
 
-    def get_conversation(self, conversation_id: str) -> Optional[Dict[str, Any]]:
-        """Retrieve a specific conversation record."""
+    def get_conversation(
+        self, conversation_id: str, user_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Retrieve a specific conversation record, verifying ownership when user_id is provided."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?",
-                (conversation_id,),
-            )
+            if user_id is not None:
+                cursor.execute(
+                    "SELECT id, user_id, title, created_at, updated_at FROM conversations WHERE id = ? AND user_id = ?",
+                    (conversation_id, user_id),
+                )
+            else:
+                cursor.execute(
+                    "SELECT id, user_id, title, created_at, updated_at FROM conversations WHERE id = ?",
+                    (conversation_id,),
+                )
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def rename_conversation(self, conversation_id: str, new_title: str) -> bool:
-        """Rename an existing conversation."""
+    def rename_conversation(
+        self, conversation_id: str, new_title: str, user_id: Optional[str] = None
+    ) -> bool:
+        """Rename an existing conversation (scoped to user_id when provided)."""
         now = datetime.utcnow().isoformat()
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                """
-                UPDATE conversations
-                SET title = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (new_title.strip(), now, conversation_id),
-            )
+            if user_id is not None:
+                cursor.execute(
+                    """
+                    UPDATE conversations
+                    SET title = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (new_title.strip(), now, conversation_id, user_id),
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE conversations
+                    SET title = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_title.strip(), now, conversation_id),
+                )
             conn.commit()
             return cursor.rowcount > 0
 
-    def delete_conversation(self, conversation_id: str) -> bool:
-        """Delete a conversation and all its associated messages."""
+    def delete_conversation(
+        self, conversation_id: str, user_id: Optional[str] = None
+    ) -> bool:
+        """Delete a conversation and its messages/docs/results (scoped to user_id when provided)."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+            if user_id is not None:
+                cursor.execute(
+                    "DELETE FROM conversations WHERE id = ? AND user_id = ?",
+                    (conversation_id, user_id),
+                )
+            else:
+                cursor.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
             conn.commit()
             return cursor.rowcount > 0
 
@@ -191,12 +412,11 @@ class ConversationStore:
         content: str,
         citations: Optional[List[Dict[str, Any]]] = None,
         message_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Append a message to a conversation and update conversation timestamp with duplicate suppression."""
-        # Auto-create conversation if it does not exist
-        if not self.get_conversation(conversation_id):
-            title = content[:35] + ("..." if len(content) > 35 else "")
-            self.create_conversation(title=title, conversation_id=conversation_id)
+        default_title = content[:35] + ("..." if len(content) > 35 else "")
+        self._assert_conversation_access(conversation_id, user_id, default_title=default_title)
 
         # Check for immediate consecutive duplicate to prevent duplicate records
         with self._get_connection() as conn:
@@ -269,8 +489,13 @@ class ConversationStore:
             "created_at": now,
         }
 
-    def get_messages(self, conversation_id: str) -> List[Dict[str, Any]]:
+    def get_messages(
+        self, conversation_id: str, user_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         """Retrieve all messages for a conversation ordered chronologically."""
+        if user_id is not None and not self.get_conversation(conversation_id, user_id=user_id):
+            return []
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -303,10 +528,10 @@ class ConversationStore:
         document_id: str,
         paper_title: str,
         chunk_count: int = 0,
+        user_id: Optional[str] = None,
     ) -> None:
         """Associate an indexed research paper strictly with a specific conversation."""
-        if not self.get_conversation(conversation_id):
-            self.create_conversation(title="New Research Chat", conversation_id=conversation_id)
+        self._assert_conversation_access(conversation_id, user_id, default_title="New Research Chat")
 
         now = datetime.utcnow().isoformat()
         with self._get_connection() as conn:
@@ -323,8 +548,13 @@ class ConversationStore:
             )
             conn.commit()
 
-    def get_conversation_documents(self, conversation_id: str) -> List[Dict[str, Any]]:
+    def get_conversation_documents(
+        self, conversation_id: str, user_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         """Retrieve all research papers attached to a specific conversation."""
+        if user_id is not None and not self.get_conversation(conversation_id, user_id=user_id):
+            return []
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -338,8 +568,13 @@ class ConversationStore:
             )
             return [dict(r) for r in cursor.fetchall()]
 
-    def remove_document(self, conversation_id: str, document_id: str) -> bool:
+    def remove_document(
+        self, conversation_id: str, document_id: str, user_id: Optional[str] = None
+    ) -> bool:
         """Detach a research paper from a specific conversation."""
+        if user_id is not None and not self.get_conversation(conversation_id, user_id=user_id):
+            return False
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -378,10 +613,10 @@ class ConversationStore:
         document_ids: List[str],
         paper_titles: Optional[List[str]] = None,
         citations: Optional[List[Dict[str, Any]]] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Store or replace an independent research result for a dedicated page/tab."""
-        if not self.get_conversation(conversation_id):
-            self.create_conversation(title="New Research Chat", conversation_id=conversation_id)
+        self._assert_conversation_access(conversation_id, user_id, default_title="New Research Chat")
 
         now = datetime.utcnow().isoformat()
         doc_ids_json = json.dumps(list(document_ids))
@@ -417,9 +652,12 @@ class ConversationStore:
         }
 
     def get_research_result(
-        self, conversation_id: str, result_type: str
+        self, conversation_id: str, result_type: str, user_id: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
         """Retrieve a single stored research result for a conversation."""
+        if user_id is not None and not self.get_conversation(conversation_id, user_id=user_id):
+            return None
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -441,8 +679,13 @@ class ConversationStore:
                     item[field] = []
             return item
 
-    def get_all_research_results(self, conversation_id: str) -> Dict[str, Dict[str, Any]]:
+    def get_all_research_results(
+        self, conversation_id: str, user_id: Optional[str] = None
+    ) -> Dict[str, Dict[str, Any]]:
         """Retrieve all stored research results for a conversation keyed by result_type."""
+        if user_id is not None and not self.get_conversation(conversation_id, user_id=user_id):
+            return {}
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -464,22 +707,22 @@ class ConversationStore:
                 results[item["result_type"]] = item
             return results
 
-    def get_or_create_fresh_empty_conversation(self) -> str:
+    def get_or_create_fresh_empty_conversation(self, user_id: Optional[str] = None) -> str:
         """
-        Return a fresh, completely empty New Research Chat conversation.
+        Return a fresh, completely empty New Research Chat conversation for the user.
         Reuses an already-empty placeholder chat (0 messages, 0 docs, 0 results)
         to avoid duplicate empty entries on repeated logins, or creates a new one.
         """
-        for conv in self.list_conversations():
+        for conv in self.list_conversations(user_id=user_id):
             cid = conv["id"]
             if (
                 conv.get("title") in ("New Research Chat", "New Chat")
-                and not self.get_messages(cid)
-                and not self.get_conversation_documents(cid)
-                and not self.get_all_research_results(cid)
+                and not self.get_messages(cid, user_id=user_id)
+                and not self.get_conversation_documents(cid, user_id=user_id)
+                and not self.get_all_research_results(cid, user_id=user_id)
             ):
                 return cid
-        return self.create_conversation(title="New Research Chat")
+        return self.create_conversation(title="New Research Chat", user_id=user_id)
 
     # -------------------------------------------------------------------------
     # Saved Insights Operations
@@ -491,6 +734,7 @@ class ConversationStore:
         insight_type: str,
         content: str,
         doc_ids: Optional[List[str]] = None,
+        user_id: Optional[str] = None,
     ) -> str:
         """Save an analysis output (summary, review, comparison, etc.) for quick reference."""
         insight_id = f"ins_{uuid.uuid4().hex[:12]}"
@@ -500,25 +744,36 @@ class ConversationStore:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO saved_insights (id, title, insight_type, content, doc_ids, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO saved_insights (id, user_id, title, insight_type, content, doc_ids, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (insight_id, title.strip(), insight_type, content, doc_ids_str, now),
+                (insight_id, user_id, title.strip(), insight_type, content, doc_ids_str, now),
             )
             conn.commit()
         return insight_id
 
-    def list_insights(self) -> List[Dict[str, Any]]:
-        """List all saved insights ordered newest first."""
+    def list_insights(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """List saved insights ordered newest first (scoped to user_id when provided)."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT id, title, insight_type, content, doc_ids, created_at
-                FROM saved_insights
-                ORDER BY created_at DESC
-                """
-            )
+            if user_id is not None:
+                cursor.execute(
+                    """
+                    SELECT id, user_id, title, insight_type, content, doc_ids, created_at
+                    FROM saved_insights
+                    WHERE user_id = ?
+                    ORDER BY created_at DESC
+                    """,
+                    (user_id,),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT id, user_id, title, insight_type, content, doc_ids, created_at
+                    FROM saved_insights
+                    ORDER BY created_at DESC
+                    """
+                )
             rows = cursor.fetchall()
             insights = []
             for r in rows:
@@ -527,10 +782,16 @@ class ConversationStore:
                 insights.append(item)
             return insights
 
-    def delete_insight(self, insight_id: str) -> bool:
-        """Delete a saved insight."""
+    def delete_insight(self, insight_id: str, user_id: Optional[str] = None) -> bool:
+        """Delete a saved insight (scoped to user_id when provided)."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM saved_insights WHERE id = ?", (insight_id,))
+            if user_id is not None:
+                cursor.execute(
+                    "DELETE FROM saved_insights WHERE id = ? AND user_id = ?",
+                    (insight_id, user_id),
+                )
+            else:
+                cursor.execute("DELETE FROM saved_insights WHERE id = ?", (insight_id,))
             conn.commit()
             return cursor.rowcount > 0

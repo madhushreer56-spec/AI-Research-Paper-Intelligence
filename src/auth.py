@@ -1,26 +1,28 @@
 """
-Authentication Utility Module for ResearchMate AI.
+Authentication Service Module for ResearchMate AI.
 
-Provides single-user email and salted PBKDF2-SHA256 password authentication
-with constant-time verification, reading configuration strictly from
-environment variables or Streamlit secrets.
+Provides SQLite-backed user registration and login using salted PBKDF2-SHA256
+password hashing with constant-time comparison. Never stores plaintext passwords
+or exposes sensitive credential material in logs or return payloads.
 """
 
 import hashlib
 import hmac
 import logging
-import os
-from pathlib import Path
+import re
 import secrets
-from typing import Optional, Tuple
-from dotenv import load_dotenv
+import sqlite3
+from typing import Any, Dict, Optional, Tuple
+
+from src.conversation_store import ConversationStore
 
 PBKDF2_ALGORITHM = "sha256"
 PBKDF2_ITERATIONS = 260_000
 SALT_BYTES = 16
 HASH_PREFIX = "pbkdf2_sha256"
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
+
+_EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+_USERNAME_REGEX = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 
 logger = logging.getLogger("researchmate.auth")
 if not logger.handlers:
@@ -31,46 +33,42 @@ if not logger.handlers:
 
 
 def normalize_email(email: Optional[str]) -> str:
-    """Normalize an email address cleanly for consistent comparison."""
+    """Normalize an email address cleanly for consistent lookup and comparison."""
     return (email or "").strip().lower()
 
 
-def _is_valid_email_syntax(email: str) -> bool:
-    """Perform lightweight syntactic email check without logging values."""
-    if not email or "@" not in email:
-        return False
-    local, _, domain = email.partition("@")
-    return bool(local and domain and "." in domain and not any(ch.isspace() for ch in email))
+def normalize_username(username: Optional[str]) -> str:
+    """Trim whitespace around a username."""
+    return (username or "").strip()
 
 
-def _strip_wrapping_quotes(value: str) -> str:
-    """Remove accidental matching single/double quotes around env values."""
-    cleaned = value.strip()
-    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
-        return cleaned[1:-1].strip()
-    return cleaned
+def validate_email_format(email: str) -> bool:
+    """Return True if email matches standard syntactic format without whitespace."""
+    return bool(email and _EMAIL_REGEX.fullmatch(email))
 
 
-def reload_auth_env(env_path: Optional[Path] = None) -> bool:
+def validate_username_format(username: str) -> bool:
+    """Return True if username is 3-32 chars using letters, numbers, underscores, dots, or hyphens."""
+    return bool(username and _USERNAME_REGEX.fullmatch(username))
+
+
+def validate_password_strength(password: str) -> Tuple[bool, str]:
     """
-    Explicitly load or reload authentication environment variables from project .env.
-
-    Uses override=True and interpolate=False so .env edits take effect immediately
-    and '$' characters inside PBKDF2 hashes are never treated as variable expansions.
+    Validate password security requirements:
+    - At least 8 characters
+    - At least one uppercase letter, one lowercase letter, and one digit
     """
-    target = Path(env_path) if env_path is not None else DEFAULT_ENV_PATH
-    if not target.exists():
-        logger.warning("Project .env file was not found at expected root path.")
-        return False
-
-    loaded = load_dotenv(dotenv_path=target, override=True, interpolate=False)
-    logger.info(
-        "Reloaded .env from project root (loaded=%s, app_email_set=%s, app_password_hash_set=%s).",
-        bool(loaded),
-        bool(_strip_wrapping_quotes(os.getenv("APP_EMAIL", ""))),
-        bool(_strip_wrapping_quotes(os.getenv("APP_PASSWORD_HASH", ""))),
-    )
-    return bool(loaded)
+    if not password:
+        return False, "Please enter a password."
+    if len(password) < 8:
+        return False, "Password must be at least 8 characters long."
+    if not any(ch.isupper() for ch in password):
+        return False, "Password must include at least one uppercase letter."
+    if not any(ch.islower() for ch in password):
+        return False, "Password must include at least one lowercase letter."
+    if not any(ch.isdigit() for ch in password):
+        return False, "Password must include at least one number."
+    return True, ""
 
 
 def hash_password(
@@ -100,15 +98,13 @@ def hash_password(
 
 def inspect_hash_format(stored_hash: str) -> str:
     """
-    Inspect stored password hash format without returning or logging any secret material.
+    Inspect stored password hash format without returning or logging secret material.
 
-    Returns one of: 'missing', 'placeholder', 'pbkdf2_sha256', 'sha256_hex', 'invalid_format'.
+    Returns one of: 'missing', 'pbkdf2_sha256', 'sha256_hex', 'invalid_format'.
     """
-    cleaned = _strip_wrapping_quotes(stored_hash or "")
+    cleaned = (stored_hash or "").strip()
     if not cleaned:
         return "missing"
-    if "your_generated_password_hash" in cleaned or "replace_with" in cleaned:
-        return "placeholder"
 
     if cleaned.startswith(f"{HASH_PREFIX}$"):
         parts = cleaned.split("$")
@@ -137,13 +133,13 @@ def inspect_hash_format(stored_hash: str) -> str:
 
 def verify_password_against_hash(candidate: str, stored_hash: str) -> bool:
     """
-    Verify a candidate password against a stored PBKDF2-SHA256 hash (or raw SHA-256 hex)
+    Verify a candidate password against a stored PBKDF2-SHA256 hash
     using constant-time comparison.
     """
     if not candidate or not stored_hash:
         return False
 
-    cleaned = _strip_wrapping_quotes(stored_hash)
+    cleaned = stored_hash.strip()
     hash_kind = inspect_hash_format(cleaned)
 
     if hash_kind == "pbkdf2_sha256":
@@ -167,173 +163,119 @@ def verify_password_against_hash(candidate: str, stored_hash: str) -> bool:
     return False
 
 
-def verify_email_against_configured(candidate_email: str, configured_email: str) -> bool:
-    """Compare candidate email against permitted email using constant-time comparison."""
-    cand = normalize_email(candidate_email)
-    conf = normalize_email(configured_email)
-    if not cand or not conf:
-        return False
-    return hmac.compare_digest(cand.encode("utf-8"), conf.encode("utf-8"))
-
-
-def get_configured_email(st_secrets: Optional[object] = None) -> str:
-    """Retrieve permitted single-user email from APP_EMAIL env var or Streamlit secrets."""
-    env_email = _strip_wrapping_quotes(os.getenv("APP_EMAIL", ""))
-    if env_email:
-        return normalize_email(env_email)
-
-    if st_secrets is not None:
-        try:
-            sec_email = _strip_wrapping_quotes(str(st_secrets.get("APP_EMAIL", "")))  # type: ignore[attr-defined]
-            if sec_email:
-                return normalize_email(sec_email)
-        except Exception:
-            pass
-    return ""
-
-
-def get_configured_password_hash(st_secrets: Optional[object] = None) -> str:
-    """
-    Retrieve the configured password hash from APP_PASSWORD_HASH env var or Streamlit secrets.
-    Rejects template placeholders and never exposes or logs plain passwords.
-    """
-    env_hash = _strip_wrapping_quotes(os.getenv("APP_PASSWORD_HASH", ""))
-    if env_hash and "your_generated_password_hash" not in env_hash and "replace_with" not in env_hash:
-        return env_hash
-
-    if st_secrets is not None:
-        try:
-            sec_hash = _strip_wrapping_quotes(str(st_secrets.get("APP_PASSWORD_HASH", "")))  # type: ignore[attr-defined]
-            if sec_hash and "your_generated_password_hash" not in sec_hash and "replace_with" not in sec_hash:
-                return sec_hash
-        except Exception:
-            pass
-
-    return ""
-
-
-def get_auth_config_diagnostics(st_secrets: Optional[object] = None) -> dict:
-    """
-    Return safe diagnostic metadata about auth configuration without exposing
-    any email address, password, or hash value.
-    """
-    raw_env_email = _strip_wrapping_quotes(os.getenv("APP_EMAIL", ""))
-    raw_env_hash = _strip_wrapping_quotes(os.getenv("APP_PASSWORD_HASH", ""))
-
-    email_source = "missing"
-    configured_email = ""
-    if raw_env_email:
-        email_source = "env"
-        configured_email = normalize_email(raw_env_email)
-    elif st_secrets is not None:
-        try:
-            sec_email = _strip_wrapping_quotes(str(st_secrets.get("APP_EMAIL", "")))  # type: ignore[attr-defined]
-            if sec_email:
-                email_source = "st_secrets"
-                configured_email = normalize_email(sec_email)
-        except Exception:
-            pass
-
-    hash_source = "missing"
-    raw_hash = ""
-    if raw_env_hash:
-        hash_source = "env"
-        raw_hash = raw_env_hash
-    elif st_secrets is not None:
-        try:
-            sec_hash = _strip_wrapping_quotes(str(st_secrets.get("APP_PASSWORD_HASH", "")))  # type: ignore[attr-defined]
-            if sec_hash:
-                hash_source = "st_secrets"
-                raw_hash = sec_hash
-        except Exception:
-            pass
-
+def _sanitize_user(user_row: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip password_hash before returning user details to the UI or session state."""
     return {
-        "env_file_exists": DEFAULT_ENV_PATH.exists(),
-        "email_configured": bool(configured_email),
-        "email_source": email_source,
-        "email_syntax_valid": _is_valid_email_syntax(configured_email),
-        "hash_source": hash_source,
-        "hash_format": inspect_hash_format(raw_hash),
+        "user_id": user_row["user_id"],
+        "full_name": user_row["full_name"],
+        "email": user_row["email"],
+        "username": user_row["username"],
+        "created_at": user_row.get("created_at"),
     }
 
 
-def authenticate_user(
+def register_user(
+    store: ConversationStore,
+    full_name: str,
     email: str,
+    username: str,
     password: str,
-    st_secrets: Optional[object] = None,
-) -> Tuple[bool, str]:
+    confirm_password: str,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     """
-    Validate a single-user email + password login attempt.
+    Validate and register a new user account in SQLite.
 
     Returns:
-        (is_authenticated, validation_or_error_message)
+        (success, message, safe_user_dict_or_none)
     """
+    clean_name = (full_name or "").strip()
     clean_email = normalize_email(email)
-    if not clean_email:
-        logger.warning("Login validation failed: reason=empty_email")
-        return False, "Please enter your email address."
+    clean_username = normalize_username(username)
 
-    if not _is_valid_email_syntax(clean_email):
-        logger.warning("Login validation failed: reason=invalid_email_syntax")
-        return False, "Please enter a valid email address."
+    if not clean_name:
+        return False, "Please enter your full name.", None
+    if len(clean_name) < 2:
+        return False, "Full name must be at least 2 characters long.", None
+
+    if not clean_email:
+        return False, "Please enter your email address.", None
+    if not validate_email_format(clean_email):
+        return False, "Please enter a valid email address.", None
+
+    if not clean_username:
+        return False, "Please enter a username.", None
+    if not validate_username_format(clean_username):
+        return (
+            False,
+            "Username must be 3–32 characters and contain only letters, numbers, underscores, hyphens, or dots.",
+            None,
+        )
+
+    pw_ok, pw_err = validate_password_strength(password)
+    if not pw_ok:
+        return False, pw_err, None
+
+    if not confirm_password:
+        return False, "Please confirm your password.", None
+    if password != confirm_password:
+        return False, "Passwords do not match.", None
+
+    if store.get_user_by_email(clean_email):
+        logger.warning("Account registration rejected: reason=duplicate_email")
+        return False, "An account with this email address already exists.", None
+
+    if store.get_user_by_username(clean_username):
+        logger.warning("Account registration rejected: reason=duplicate_username")
+        return False, "This username is already taken. Please choose another.", None
+
+    password_hash = hash_password(password)
+    try:
+        created_user = store.create_user(
+            full_name=clean_name,
+            email=clean_email,
+            username=clean_username,
+            password_hash=password_hash,
+        )
+    except sqlite3.IntegrityError:
+        logger.warning("Account registration rejected: reason=unique_constraint")
+        return False, "An account with that email or username already exists.", None
+
+    logger.info("Registered new user account (user_id=%s).", created_user["user_id"])
+    return True, "Account created successfully", created_user
+
+
+def authenticate_account(
+    store: ConversationStore,
+    identifier: str,
+    password: str,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """
+    Authenticate a user against SQLite using either username or email + password.
+
+    Returns:
+        (success, error_message, safe_user_dict_or_none)
+    """
+    clean_identifier = (identifier or "").strip()
+    if not clean_identifier:
+        logger.warning("Login validation failed: reason=empty_identifier")
+        return False, "Please enter your username or email address.", None
 
     if not password:
         logger.warning("Login validation failed: reason=empty_password")
-        return False, "Please enter your password."
+        return False, "Please enter your password.", None
 
-    configured_email = get_configured_email(st_secrets=st_secrets)
-    stored_hash = get_configured_password_hash(st_secrets=st_secrets)
-    diag = get_auth_config_diagnostics(st_secrets=st_secrets)
+    user_row = store.get_user_by_identifier(clean_identifier)
+    if not user_row:
+        logger.warning("Login rejected: reason=account_not_found")
+        return False, "Invalid username/email or password.", None
 
-    if not configured_email or not stored_hash:
-        logger.warning(
-            "Authentication configuration incomplete: email_configured=%s, email_source=%s, hash_status=%s, env_file_exists=%s",
-            diag["email_configured"],
-            diag["email_source"],
-            diag["hash_format"],
-            diag["env_file_exists"],
-        )
-        return (
-            False,
-            "Authentication is not configured. Please set APP_EMAIL and APP_PASSWORD_HASH in your .env file.",
-        )
+    if not verify_password_against_hash(password, user_row["password_hash"]):
+        logger.warning("Login rejected: reason=invalid_password (user_id=%s).", user_row["user_id"])
+        return False, "Invalid username/email or password.", None
 
-    if not diag["email_syntax_valid"]:
-        logger.warning(
-            "Authentication configuration invalid: APP_EMAIL has invalid email syntax (source=%s).",
-            diag["email_source"],
-        )
-        return (
-            False,
-            "Authentication configuration is invalid. Please check APP_EMAIL in your .env file.",
-        )
-
-    if diag["hash_format"] not in ("pbkdf2_sha256", "sha256_hex"):
-        logger.warning(
-            "Authentication configuration invalid: APP_PASSWORD_HASH has format=%s (source=%s).",
-            diag["hash_format"],
-            diag["hash_source"],
-        )
-        return (
-            False,
-            "Authentication configuration is invalid. Please regenerate APP_PASSWORD_HASH in your .env file.",
-        )
-
-    email_ok = verify_email_against_configured(clean_email, configured_email)
-    password_ok = verify_password_against_hash(password, stored_hash)
-
-    if email_ok and password_ok:
-        logger.info("Authentication succeeded (hash_format=%s).", diag["hash_format"])
-        return True, ""
-
-    logger.warning(
-        "Authentication rejected: email_match=%s, password_match=%s, hash_format=%s.",
-        email_ok,
-        password_ok,
-        diag["hash_format"],
-    )
-    return False, "Invalid email address or password. Please try again."
+    safe_user = _sanitize_user(user_row)
+    logger.info("User login succeeded (user_id=%s).", safe_user["user_id"])
+    return True, "", safe_user
 
 
 if __name__ == "__main__":

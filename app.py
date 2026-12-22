@@ -22,7 +22,7 @@ load_dotenv(
     interpolate=False,
 )
 
-from src.auth import authenticate_user, normalize_email, reload_auth_env
+from src.auth import authenticate_account, register_user
 from src.comparator import PaperComparator
 from src.conversation_store import ConversationStore
 from src.document_manager import DocumentManager, ScannedPDFError
@@ -236,11 +236,11 @@ research_tools: ResearchToolsEngine = services["research_tools"]
 
 
 def _migrate_legacy_attachments_once() -> None:
-    """Attach legacy ChromaDB papers to pre-existing non-empty chats once."""
+    """Attach legacy ChromaDB papers only to unowned pre-migration chats once."""
     if conv_store.has_any_document_attachments():
         return
     try:
-        existing_convs = conv_store.list_conversations()
+        existing_convs = [c for c in conv_store.list_conversations() if c.get("user_id") is None]
         indexed_papers = doc_manager.get_indexed_papers()
     except Exception:
         return
@@ -264,8 +264,33 @@ _migrate_legacy_attachments_once()
 # -----------------------------------------------------------------------------
 # 3. Authentication Gate (Must Succeed Before Any Workspace Renders)
 # -----------------------------------------------------------------------------
-def _render_login_page() -> None:
-    """Render clean email and password login screen and halt execution."""
+_AUTH_SESSION_KEYS = (
+    "authenticated",
+    "authenticated_user",
+    "conversation_id",
+    "active_tab",
+    "auth_mode",
+    "auth_success_notice",
+    "login_identifier_field",
+    "login_password_field",
+    "login_show_pw",
+    "reg_full_name",
+    "reg_email",
+    "reg_username",
+    "reg_password",
+    "reg_confirm_password",
+    "reg_show_pw",
+)
+
+
+def _clear_auth_and_workspace_session() -> None:
+    """Clear authentication and workspace state keys on logout."""
+    for key in _AUTH_SESSION_KEYS:
+        st.session_state.pop(key, None)
+
+
+def _render_auth_page() -> None:
+    """Render Login / Create Account landing screen and halt unauthenticated execution."""
     st.markdown(
         """
         <style>
@@ -278,30 +303,33 @@ def _render_login_page() -> None:
             align-items: center;
             justify-content: center;
             gap: 10px;
-            font-size: 1.5rem;
+            font-size: 1.45rem;
             font-weight: 700;
-            margin-bottom: 6px;
+            margin-bottom: 4px;
         }
         .login-heading {
             text-align: center;
-            font-size: 1.45rem;
+            font-size: 1.35rem;
             font-weight: 600;
             margin-bottom: 4px;
         }
         .login-subtitle {
             text-align: center;
-            font-size: 0.95rem;
+            font-size: 0.94rem;
             opacity: 0.72;
-            margin-bottom: 22px;
+            margin-bottom: 18px;
         }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
-    _, col_center, _ = st.columns([1.2, 1.6, 1.2])
+    if "auth_mode" not in st.session_state:
+        st.session_state["auth_mode"] = "login"
+
+    _, col_center, _ = st.columns([1.15, 1.7, 1.15])
     with col_center:
-        st.markdown('<div style="height: 6vh;"></div>', unsafe_allow_html=True)
+        st.markdown('<div style="height: 4vh;"></div>', unsafe_allow_html=True)
         with st.container(border=True):
             st.markdown('<div class="login-brand">🎓 ResearchMate AI</div>', unsafe_allow_html=True)
             st.markdown('<div class="login-heading">Welcome to ResearchMate AI</div>', unsafe_allow_html=True)
@@ -310,67 +338,201 @@ def _render_login_page() -> None:
                 unsafe_allow_html=True,
             )
 
-            candidate_email = st.text_input(
-                "Email Address",
-                placeholder="your-email@example.com",
-                key="login_email_field",
-            )
-            show_pw = bool(st.session_state.get("login_show_pw", False))
-            candidate_pw = st.text_input(
-                "Password",
-                type="default" if show_pw else "password",
-                placeholder="Enter access password",
-                key="login_password_field",
-            )
-            st.checkbox(
-                "Show password",
-                value=show_pw,
-                key="login_show_pw",
-            )
-            login_submitted = st.button(
-                "Login",
-                type="primary",
-                use_container_width=True,
-                key="login_submit_btn",
-            )
+            mode = st.session_state["auth_mode"]
+            tab_login_col, tab_reg_col = st.columns(2, gap="small")
+            with tab_login_col:
+                if st.button(
+                    "Login",
+                    key="auth_toggle_login",
+                    type="primary" if mode == "login" else "secondary",
+                    use_container_width=True,
+                ):
+                    if mode != "login":
+                        st.session_state["auth_mode"] = "login"
+                        st.rerun()
+            with tab_reg_col:
+                if st.button(
+                    "Create Account",
+                    key="auth_toggle_register",
+                    type="primary" if mode == "register" else "secondary",
+                    use_container_width=True,
+                ):
+                    if mode != "register":
+                        st.session_state["auth_mode"] = "register"
+                        st.session_state.pop("auth_success_notice", None)
+                        st.rerun()
 
-            if login_submitted:
-                # Reload .env from project root so live credential updates apply immediately
-                reload_auth_env()
-                try:
-                    secrets_obj = st.secrets
-                except Exception:
-                    secrets_obj = None
+            st.markdown('<div style="height: 8px;"></div>', unsafe_allow_html=True)
 
-                is_valid, error_msg = authenticate_user(
-                    candidate_email,
-                    candidate_pw,
-                    st_secrets=secrets_obj,
+            if mode == "login":
+                notice = st.session_state.pop("auth_success_notice", None)
+                if notice:
+                    st.success(notice)
+
+                candidate_identifier = st.text_input(
+                    "Username or Email Address",
+                    placeholder="Enter your username or email",
+                    key="login_identifier_field",
                 )
-                if is_valid:
-                    st.session_state["authenticated"] = True
-                    st.session_state["authenticated_email"] = normalize_email(candidate_email)
-                    # Always open a fresh, empty New Chat right after login
-                    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation()
-                    st.session_state["active_tab"] = "chat"
-                    for field_key in ("login_email_field", "login_password_field", "login_show_pw"):
-                        st.session_state.pop(field_key, None)
+                show_pw = bool(st.session_state.get("login_show_pw", False))
+                candidate_pw = st.text_input(
+                    "Password",
+                    type="default" if show_pw else "password",
+                    placeholder="Enter your password",
+                    key="login_password_field",
+                )
+                st.checkbox(
+                    "Show password",
+                    value=show_pw,
+                    key="login_show_pw",
+                )
+                login_submitted = st.button(
+                    "Login",
+                    type="primary",
+                    use_container_width=True,
+                    key="login_submit_btn",
+                )
+
+                if login_submitted:
+                    is_valid, error_msg, user_profile = authenticate_account(
+                        conv_store,
+                        candidate_identifier,
+                        candidate_pw,
+                    )
+                    if is_valid and user_profile:
+                        st.session_state["authenticated"] = True
+                        st.session_state["authenticated_user"] = user_profile
+                        # Always open a fresh, empty New Chat right after login
+                        st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation(
+                            user_id=user_profile["user_id"]
+                        )
+                        st.session_state["active_tab"] = "chat"
+                        for field_key in (
+                            "login_identifier_field",
+                            "login_password_field",
+                            "login_show_pw",
+                            "auth_mode",
+                            "auth_success_notice",
+                        ):
+                            st.session_state.pop(field_key, None)
+                        st.rerun()
+                    else:
+                        st.error(error_msg)
+
+                st.markdown("---")
+                if st.button(
+                    "Don't have an account? Create Account",
+                    key="switch_to_register_btn",
+                    use_container_width=True,
+                ):
+                    st.session_state["auth_mode"] = "register"
                     st.rerun()
-                else:
-                    st.error(error_msg)
+
+            else:
+                full_name = st.text_input(
+                    "Full Name",
+                    placeholder="e.g., Dr. Jane Smith",
+                    key="reg_full_name",
+                )
+                email = st.text_input(
+                    "Email Address",
+                    placeholder="name@institution.edu",
+                    key="reg_email",
+                )
+                username = st.text_input(
+                    "Username",
+                    placeholder="3–32 characters (letters, numbers, _ . -)",
+                    key="reg_username",
+                )
+                reg_show_pw = bool(st.session_state.get("reg_show_pw", False))
+                reg_password = st.text_input(
+                    "Password",
+                    type="default" if reg_show_pw else "password",
+                    placeholder="Min 8 chars with uppercase, lowercase, and number",
+                    key="reg_password",
+                )
+                reg_confirm_password = st.text_input(
+                    "Confirm Password",
+                    type="default" if reg_show_pw else "password",
+                    placeholder="Re-enter your password",
+                    key="reg_confirm_password",
+                )
+                st.checkbox(
+                    "Show passwords",
+                    value=reg_show_pw,
+                    key="reg_show_pw",
+                )
+                register_submitted = st.button(
+                    "Create Account",
+                    type="primary",
+                    use_container_width=True,
+                    key="reg_submit_btn",
+                )
+
+                if register_submitted:
+                    ok, msg, _created_user = register_user(
+                        store=conv_store,
+                        full_name=full_name,
+                        email=email,
+                        username=username,
+                        password=reg_password,
+                        confirm_password=reg_confirm_password,
+                    )
+                    if ok:
+                        for reg_key in (
+                            "reg_full_name",
+                            "reg_email",
+                            "reg_username",
+                            "reg_password",
+                            "reg_confirm_password",
+                            "reg_show_pw",
+                        ):
+                            st.session_state.pop(reg_key, None)
+                        st.session_state["auth_mode"] = "login"
+                        st.session_state["auth_success_notice"] = (
+                            "Account created successfully. Please log in with your credentials."
+                        )
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+                st.markdown("---")
+                if st.button(
+                    "Already have an account? Back to Login",
+                    key="switch_to_login_btn",
+                    use_container_width=True,
+                ):
+                    st.session_state["auth_mode"] = "login"
+                    st.rerun()
 
 
-if not st.session_state.get("authenticated", False):
-    _render_login_page()
+_auth_user_session = st.session_state.get("authenticated_user")
+_valid_session_user = (
+    bool(st.session_state.get("authenticated", False))
+    and isinstance(_auth_user_session, dict)
+    and bool(_auth_user_session.get("user_id"))
+    and conv_store.get_user_by_id(_auth_user_session["user_id"]) is not None
+)
+
+if not _valid_session_user:
+    if st.session_state.get("authenticated"):
+        _clear_auth_and_workspace_session()
+    _render_auth_page()
     st.stop()
 
+current_user: Dict[str, Any] = _auth_user_session
+current_user_id: str = current_user["user_id"]
+
 # -----------------------------------------------------------------------------
-# 4. Authenticated Session & Workspace State Initialization
+# 4. Authenticated Session & Workspace State Initialization (User-Scoped)
 # -----------------------------------------------------------------------------
 if "conversation_id" not in st.session_state or not conv_store.get_conversation(
-    st.session_state["conversation_id"]
+    st.session_state["conversation_id"],
+    user_id=current_user_id,
 ):
-    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation()
+    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation(
+        user_id=current_user_id
+    )
 
 if "active_tab" not in st.session_state:
     st.session_state["active_tab"] = "chat"
@@ -385,14 +547,17 @@ with st.sidebar:
     st.markdown('<div class="brand-sub">AI Academic Research Assistant</div>', unsafe_allow_html=True)
 
     if st.button("＋ New Chat", key="btn_new_chat", use_container_width=True, type="primary"):
-        new_conv_id = conv_store.create_conversation(title="New Research Chat")
+        new_conv_id = conv_store.create_conversation(
+            title="New Research Chat",
+            user_id=current_user_id,
+        )
         st.session_state["conversation_id"] = new_conv_id
         st.session_state["active_tab"] = "chat"
         st.rerun()
 
     st.markdown('<div class="sidebar-section-label">Conversations</div>', unsafe_allow_html=True)
 
-    conversations = conv_store.list_conversations()
+    conversations = conv_store.list_conversations(user_id=current_user_id)
     for conv in conversations[:20]:
         c_id = conv["id"]
         c_title = conv["title"] or "New Research Chat"
@@ -414,8 +579,8 @@ with st.sidebar:
                     st.rerun()
         with col_del:
             if st.button("✕", key=f"conv_del_{c_id}", help="Delete conversation", use_container_width=True):
-                attached = conv_store.get_conversation_documents(c_id)
-                conv_store.delete_conversation(c_id)
+                attached = conv_store.get_conversation_documents(c_id, user_id=current_user_id)
+                conv_store.delete_conversation(c_id, user_id=current_user_id)
                 for doc in attached:
                     d_id = doc["document_id"]
                     if not conv_store.is_document_attached_anywhere(d_id):
@@ -424,32 +589,26 @@ with st.sidebar:
                         except Exception:
                             pass
                 if c_id == conv_id:
-                    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation()
+                    st.session_state["conversation_id"] = conv_store.get_or_create_fresh_empty_conversation(
+                        user_id=current_user_id
+                    )
                     st.session_state["active_tab"] = "chat"
                 st.rerun()
 
     st.markdown("---")
-    signed_in_email = st.session_state.get("authenticated_email", "")
-    if signed_in_email:
-        st.caption(f"Signed in as {signed_in_email}")
+    display_name = current_user.get("full_name") or current_user.get("username", "")
+    display_handle = current_user.get("username", "")
+    if display_name:
+        st.caption(f"Signed in as {display_name} (@{display_handle})")
     if st.button("🚪 Logout", key="btn_logout", use_container_width=True):
-        for key in (
-            "authenticated",
-            "authenticated_email",
-            "conversation_id",
-            "active_tab",
-            "login_email_field",
-            "login_password_field",
-            "login_show_pw",
-        ):
-            st.session_state.pop(key, None)
+        _clear_auth_and_workspace_session()
         st.rerun()
 
-# Refresh active conversation documents & messages
-conv_docs = conv_store.get_conversation_documents(conv_id)
+# Refresh active conversation documents & messages (strictly scoped to current_user_id)
+conv_docs = conv_store.get_conversation_documents(conv_id, user_id=current_user_id)
 conv_doc_ids: List[str] = [d["document_id"] for d in conv_docs]
 conv_doc_titles: Dict[str, str] = {d["document_id"]: d["paper_title"] for d in conv_docs}
-messages = conv_store.get_messages(conv_id)
+messages = conv_store.get_messages(conv_id, user_id=current_user_id)
 
 # -----------------------------------------------------------------------------
 # 6. Top Single-Row Navigation Bar (7 Dedicated Workspace Pages)
@@ -499,7 +658,9 @@ def _format_summary_markdown(title: str, sum_res: Dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def _ingest_uploaded_files(files: List[Any], target_conv_id: str) -> List[str]:
+def _ingest_uploaded_files(
+    files: List[Any], target_conv_id: str, owner_user_id: str
+) -> List[str]:
     """Process newly attached PDFs automatically and attach them strictly to target_conv_id."""
     added_names: List[str] = []
     status_placeholder = st.empty()
@@ -521,6 +682,7 @@ def _ingest_uploaded_files(files: List[Any], target_conv_id: str) -> List[str]:
                 document_id=candidate_doc_id,
                 paper_title=filename,
                 chunk_count=len(existing_chunks),
+                user_id=owner_user_id,
             )
             added_names.append(filename)
             progress_bar.progress((idx + 1) / len(files))
@@ -549,6 +711,7 @@ def _ingest_uploaded_files(files: List[Any], target_conv_id: str) -> List[str]:
                 document_id=res["document_id"],
                 paper_title=res.get("paper_title", filename),
                 chunk_count=res.get("total_chunks", 0),
+                user_id=owner_user_id,
             )
             added_names.append(filename)
         except ScannedPDFError as exc:
@@ -586,6 +749,7 @@ def _generate_and_store_result(
     target_conv_id: str,
     doc_ids: List[str],
     doc_titles: Dict[str, str],
+    owner_user_id: str,
 ) -> bool:
     """Execute backend synthesis for result_type and persist it independently for target_conv_id."""
     titles_list = [doc_titles.get(d, "Research Paper") for d in doc_ids]
@@ -671,6 +835,7 @@ def _generate_and_store_result(
             document_ids=doc_ids,
             paper_titles=titles_list,
             citations=citations,
+            user_id=owner_user_id,
         )
         return True
 
@@ -741,7 +906,7 @@ if active_tab == "chat":
                         key=f"detach_{conv_id}_{d_id}",
                         help=f"Click to remove '{d_title}' from this conversation",
                     ):
-                        conv_store.remove_document(conv_id, d_id)
+                        conv_store.remove_document(conv_id, d_id, user_id=current_user_id)
                         if not conv_store.is_document_attached_anywhere(d_id):
                             try:
                                 doc_manager.delete_paper(d_id)
@@ -761,14 +926,19 @@ if active_tab == "chat":
         submitted_files = list(getattr(chat_submission, "files", []) or [])
 
         if submitted_files:
-            newly_added = _ingest_uploaded_files(submitted_files, conv_id)
-            conv_docs = conv_store.get_conversation_documents(conv_id)
+            newly_added = _ingest_uploaded_files(submitted_files, conv_id, current_user_id)
+            conv_docs = conv_store.get_conversation_documents(conv_id, user_id=current_user_id)
             conv_doc_ids = [d["document_id"] for d in conv_docs]
             conv_doc_titles = {d["document_id"]: d["paper_title"] for d in conv_docs}
 
             if not submitted_text:
                 if newly_added:
-                    conv_store.add_message(conv_id, "user", f"Uploaded {', '.join(newly_added)}.")
+                    conv_store.add_message(
+                        conv_id,
+                        "user",
+                        f"Uploaded {', '.join(newly_added)}.",
+                        user_id=current_user_id,
+                    )
                 st.rerun()
 
         if submitted_text:
@@ -777,19 +947,19 @@ if active_tab == "chat":
                 if submitted_files
                 else submitted_text
             )
-            conv_store.add_message(conv_id, "user", user_display)
+            conv_store.add_message(conv_id, "user", user_display, user_id=current_user_id)
 
             if not conv_doc_ids:
                 reply = (
                     "Please attach at least one PDF research paper using the **+** button "
                     "in the chat input below so I can answer with grounded citations."
                 )
-                conv_store.add_message(conv_id, "assistant", reply)
+                conv_store.add_message(conv_id, "assistant", reply, user_id=current_user_id)
                 st.rerun()
             else:
                 with st.spinner("Searching attached paper(s) and generating grounded response..."):
                     try:
-                        recent_msgs = conv_store.get_messages(conv_id)[-8:]
+                        recent_msgs = conv_store.get_messages(conv_id, user_id=current_user_id)[-8:]
                         history_tuples = [
                             (m["role"], m["content"])
                             for m in recent_msgs[:-1]
@@ -807,6 +977,7 @@ if active_tab == "chat":
                             role="assistant",
                             content=rag_res.get("answer", ""),
                             citations=rag_res.get("citations", []),
+                            user_id=current_user_id,
                         )
                         st.rerun()
                     except APIKeyMissingError:
@@ -827,7 +998,7 @@ else:
     page_title, page_desc = RESULT_PAGE_META.get(
         active_tab, ("Research Result", "Dedicated analysis view.")
     )
-    stored_result = conv_store.get_research_result(conv_id, active_tab)
+    stored_result = conv_store.get_research_result(conv_id, active_tab, user_id=current_user_id)
 
     header_col, action_col = st.columns([5, 1.4], vertical_alignment="center")
     with header_col:
@@ -845,7 +1016,9 @@ else:
         if stored_result and can_generate:
             if st.button("🔄 Regenerate", key=f"regen_{active_tab}", use_container_width=True):
                 with st.spinner(f"Updating {page_title}..."):
-                    if _generate_and_store_result(active_tab, conv_id, conv_doc_ids, conv_doc_titles):
+                    if _generate_and_store_result(
+                        active_tab, conv_id, conv_doc_ids, conv_doc_titles, current_user_id
+                    ):
                         st.rerun()
 
     # Case 1: No papers attached yet and no stored result
@@ -865,7 +1038,9 @@ else:
     # Case 3: No stored result yet, requirements met -> generate automatically & store independently
     elif stored_result is None and can_generate:
         with st.spinner(f"Generating {page_title}..."):
-            if _generate_and_store_result(active_tab, conv_id, conv_doc_ids, conv_doc_titles):
+            if _generate_and_store_result(
+                active_tab, conv_id, conv_doc_ids, conv_doc_titles, current_user_id
+            ):
                 st.rerun()
 
     # Case 4: Stored result exists -> check document freshness and display cleanly
@@ -892,7 +1067,9 @@ else:
                         use_container_width=True,
                     ):
                         with st.spinner(f"Regenerating {page_title} for current papers..."):
-                            if _generate_and_store_result(active_tab, conv_id, conv_doc_ids, conv_doc_titles):
+                            if _generate_and_store_result(
+                                active_tab, conv_id, conv_doc_ids, conv_doc_titles, current_user_id
+                            ):
                                 st.rerun()
                 else:
                     st.caption("Attach required papers in Chat to regenerate.")
