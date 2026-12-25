@@ -98,14 +98,14 @@ DIMENSION_TITLES: List[str] = [d["title"] for d in CANONICAL_DIMENSIONS.values()
 # System Grounding Prompt for Academic Summarization
 # -----------------------------------------------------------------------------
 SUMMARIZER_SYSTEM_PROMPT = """You are an expert scientific researcher and academic literature analyst.
-Your objective is to generate rigorous, objective, and evidence-grounded summaries of research papers across canonical scientific dimensions.
+Your objective is to generate rigorous, clean, well-structured, and evidence-grounded summaries of research papers.
 
-STRICT GROUNDING & CITATION RULES:
-1. Base all explanations EXCLUSIVELY on the provided context passages from the research paper.
-2. In-text Citations: Use standard square brackets citing the exact source document title and page number, e.g., [Paper Title, Page 3]. Never output internal passage references (like "Passage 3") or 【】 brackets.
+STRICT GROUNDING & PRESENTATION RULES:
+1. Base all explanations EXCLUSIVELY on the provided context passages from the research paper. Never fabricate findings, metrics, or authors.
+2. Clean Reading Experience: Source attribution is shown separately in "Sources & References". Do NOT insert repetitive PDF filenames, page numbers, [Paper Title, Page X] tags, or internal passage labels inside paragraphs or bullet points.
 3. Domain Adaptation: When a paper is systems, engineering, hardware, or security-oriented rather than a standard ML benchmark study, map "Dataset Description" to the evaluated systems, testbeds, devices, or data sources, and "Models and Algorithms" to the analytical/mathematical equations, models, or software architectures described.
-4. Handling Missing Information: Only write "Not explicitly stated in the retrieved passages of this paper." if the passages genuinely contain zero information about that dimension. Look carefully across all passages for limitations, constraints, assumptions, delays, and next-step / future work statements before concluding a dimension is absent.
-5. Formatting: Output clear, academic bullet points or concise paragraphs with high technical fidelity."""
+4. Handling Missing Information: If an optional dimension or sub-detail has no supporting evidence in the passages, omit it cleanly rather than writing stock disclaimers like "Not explicitly stated in the paper." Look carefully across all passages for limitations, constraints, assumptions, delays, and next-step / future work statements.
+5. Formatting: Use clean headings, concise paragraphs, and structured bullet points with high technical fidelity."""
 
 
 # -----------------------------------------------------------------------------
@@ -217,10 +217,8 @@ class PaperSummarizer:
             f"{context_block}\n\n"
             f"Dimension: {dim_cfg['title']}\n"
             f"Instructions:\n"
-            f"Synthesize the {dim_cfg['focus']} strictly based on the passages above. "
-            f"Include exact page citations e.g. [{resolved_title}, Page X] for every fact. "
-            f"If the information is missing or not explicitly stated in the passages, reply with: "
-            f"'Not explicitly stated in the retrieved passages of this paper.'"
+            f"Synthesize the {dim_cfg['focus']} strictly based on the passages above in clean academic prose "
+            f"without inline [Filename.pdf, Page X] tags. Omit unmentioned optional sub-details rather than writing filler disclaimers."
         )
 
         summary_text = self.llm_service.generate(
@@ -293,7 +291,7 @@ class PaperSummarizer:
             f"1. The core problem and research motivation.\n"
             f"2. The primary proposed methodology and technical innovations.\n"
             f"3. Key empirical findings and scientific impact.\n\n"
-            f"Provide exact page citations e.g. [{resolved_title}, Page X] for every key claim. "
+            f"Write clean, flowing paragraphs without repetitive inline [Filename.pdf, Page X] brackets. "
             f"Do not extrapolate beyond the provided text."
         )
 
@@ -475,20 +473,19 @@ class PaperSummarizer:
         prompt = (
             f"Context Passages from Research Paper '{paper_title}':\n"
             f"{context_block}\n\n"
-            f"Task: Generate a rigorous, structured academic summary of the paper.\n"
-            f"Format your output EXACTLY with the following headers:\n\n"
+            f"Task: Generate a clean, structured academic summary of the paper.\n"
+            f"Format your output with the following headers:\n\n"
             f"### Overall Summary\n"
-            f"[Provide a 2-paragraph executive overview synthesizing problem, methodology, and outcome]\n\n"
+            f"[Provide a crisp 2-paragraph executive overview synthesizing problem, methodology, and outcome]\n\n"
             f"### Structured Dimensions\n"
             f"{instructions_str}\n\n"
-            f"For each dimension, output:\n"
+            f"For each relevant dimension supported by the passages, output:\n"
             f"#### <Dimension Title>\n"
-            f"[Detailed evidence-grounded summary with in-text page citations e.g. [{paper_title}, Page X]. "
+            f"[Detailed evidence-grounded technical summary written in clean prose/bullets without inline [Filename.pdf, Page X] brackets. "
             f"If the paper does not use standard ML datasets/models (e.g. security, system, or theoretical analysis), describe the evaluated software components, libraries, frameworks, testbeds, or artifacts studied. "
             f"For limitations and future scope, synthesize author-acknowledged constraints, hardware barriers, assumptions, and open research questions. "
-            f"Distinguish between explicitly stated details and reasonable domain interpretations based on context. "
-            f"Only write 'Not explicitly stated in the retrieved passages of this paper' if the topic is completely absent from the paper.]\n\n"
-            f"Strict Grounding: Cite exact page numbers for every key fact."
+            f"Omit any dimension that has no supporting evidence in the passages instead of writing generic 'Not explicitly stated' disclaimers.]\n\n"
+            f"Strict Grounding: Rely exclusively on facts present in the context passages."
         )
 
         response_text = self.llm_service.generate(

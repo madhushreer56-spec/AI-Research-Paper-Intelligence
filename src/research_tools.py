@@ -121,14 +121,14 @@ class ResearchToolsEngine:
 
         system_prompt = (
             "You are a distinguished academic researcher and literature review author. "
-            "Your task is to synthesize a formal, objective, and deeply grounded Literature Review "
+            "Your task is to synthesize a formal, clean, and deeply grounded Literature Review "
             "covering ALL uploaded research papers presented in the passages below.\n\n"
             "MANDATORY REQUIREMENTS:\n"
             "1. Multi-Paper Coverage: Discuss EVERY paper present in the context passages, synthesizing themes, similarities, differences, and cross-paper gaps.\n"
             "2. Grounding: Only make claims supported by the passages. Never invent authors, papers, or dates.\n"
-            "3. Citations: Cite claims explicitly using standard square brackets [Paper Title, Page N]. Never cite internal 'Passage N' labels or use 【】 brackets.\n"
-            "4. Structure: Follow the exact 8-part academic structure specified.\n"
-            "5. Missing Info: If a detail is absent from the context, explicitly write 'Not explicitly covered in the analyzed literature.'"
+            "3. Clean Attribution: Source citations are listed separately in 'Sources & References'. Mention paper names naturally when attributing paper-specific contributions, and NEVER insert repetitive [Filename.pdf, Page N] brackets, 'Passage N' labels, or 【】 brackets.\n"
+            "4. Structure: Organize cleanly with academic headings and cohesive synthesis.\n"
+            "5. Missing Info: Omit absent optional sub-details rather than writing stock disclaimers like 'Not explicitly covered in the analyzed literature.'"
         )
 
         topic_note = f"Specific Focus: {topic_focus}\n" if topic_focus else ""
@@ -219,7 +219,9 @@ CONTEXT PASSAGES:
         system_prompt = (
             "You are an expert AI professor specializing in research paper methodologies. "
             f"{style_instruction} "
-            "Rely strictly on the provided context passages. Cite facts using [Paper Title, Page N] and NEVER reference 'Passage N'."
+            "Rely strictly on the provided context passages. Keep prose clean without repetitive "
+            "[Filename.pdf, Page N] brackets or 'Passage N' labels (sources are shown separately), "
+            "and omit unavailable sub-details instead of inserting filler disclaimers."
         )
 
         prompt = f"""Explain the methodology of the research paper in structured detail based ONLY on the context below.
@@ -235,7 +237,7 @@ STRUCTURE TO FOLLOW:
 (Step-by-step description of how data or information flows through the proposed system)
 
 ### 3. Key Algorithms & Mathematical Principles
-(Describe the algorithms, equations, loss functions, or heuristics used, with citations)
+(Describe the algorithms, equations, loss functions, or heuristics used in clean prose without inline citation brackets)
 
 ### 4. System Inputs & Expected Outputs
 - **Inputs:** (Format, features, or modalities accepted)

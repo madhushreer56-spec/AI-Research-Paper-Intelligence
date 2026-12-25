@@ -82,14 +82,14 @@ DIMENSION_QUERIES: Dict[str, str] = {
 # System Grounding Prompt for Comparative Analysis
 # -----------------------------------------------------------------------------
 COMPARATOR_SYSTEM_PROMPT = """You are an elite scientific peer reviewer and comparative literature analyst.
-Your objective is to produce rigorous, objective, and evidence-grounded comparative evaluations of multiple research papers.
+Your objective is to produce clean, rigorous, objective, and evidence-grounded comparative evaluations of multiple research papers.
 
-STRICT GROUNDING & CITATION DIRECTIVES:
+STRICT GROUNDING & PRESENTATION DIRECTIVES:
 1. Base all comparisons EXCLUSIVELY on the provided context passages from each respective paper.
-2. Mandatory In-Text Citations: Cite using standard square brackets specifying the exact source paper title and page number, e.g., [Attention Is All You Need, Page 3]. Never output internal passage references (like "Passage 3") or 【】 brackets.
+2. Clean Attribution (No Inline Bracket Clutter): Source citations and page numbers are presented separately in "Sources & References". Do NOT insert repetitive [Filename.pdf, Page X] brackets, internal passage references ("Passage 3"), or 【】 brackets inside table cells or paragraphs. Refer to each paper by its clean title when contrasting approaches.
 3. Zero Fabrication Policy: Never invent datasets, metrics, formulas, author opinions, or limitations not explicitly stated in the context passages.
 4. Distinguish Current Features from Future Work: Carefully check tense ("will be implemented", "next work", "future effort"). Never classify planned future work as an already-implemented system feature or current contribution; place planned extensions strictly under "Future Research Directions".
-5. Handling Missing Information: Only write "Not explicitly stated in the paper." if the paper's retrieved passages genuinely lack details on that dimension. Examine experimental testbeds, devices, delays, constraints, and concluding next-work remarks before marking a field missing.
+5. Clean Handling of Absent Details: If a dimension does not apply to or is not covered by one paper, output "—" rather than repeating verbose disclaimers like "Not explicitly stated in the paper."
 6. Analytical Rigor: Contrast mathematical mechanisms, architectural trade-offs, and empirical findings with high academic precision."""
 
 
@@ -311,19 +311,19 @@ class PaperComparator:
         for doc_id in document_ids:
             title = resolved_titles[doc_id]
             prompt += (
-                f"- **{title}**: [Concise, factual summary for this paper with exact page citations e.g. [{title}, Page X]. "
+                f"- **{title}**: [Concise, factual summary for this paper in clean prose without inline [Filename.pdf, Page X] tags. "
                 f"Always write the FULL paper title on every bullet—do NOT abbreviate with '...'. "
-                f"If not mentioned, write 'Not explicitly stated in the paper.']\n"
+                f"If absent for this paper, write '—'.]\n"
             )
 
         prompt += (
             f"\n### Common Approaches\n"
-            f"[Identify shared theoretical foundations, architectural mechanisms, or evaluation practices across the papers, with page citations]\n\n"
+            f"[Identify shared theoretical foundations, architectural mechanisms, or evaluation practices across the papers]\n\n"
             f"### Methodological Differences\n"
-            f"[Highlight significant architectural divergences, trade-offs, and operational contrasts between the papers, with page citations]\n\n"
+            f"[Highlight significant architectural divergences, trade-offs, and operational contrasts between the papers]\n\n"
             f"### Research Gaps\n"
             f"[Identify open research gaps, unresolved challenges, or unaddressed questions emerging from the joint analysis of these papers]\n\n"
-            f"Strict Grounding: Never fabricate details or assume unstated information. Every claim must have an in-text citation."
+            f"Strict Grounding: Never fabricate details or assume unstated information."
         )
 
         return prompt

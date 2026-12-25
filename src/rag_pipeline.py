@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.retriever import Retriever, get_retriever, InvalidQueryError, RetrievalError
 from src.llm_service import LLMService, LLMError, APIKeyMissingError
+from utils.answer_formatter import clean_answer_markdown, should_preserve_missing_notice
 from utils.citations import (
     build_rag_context,
     extract_citations,
@@ -21,17 +22,22 @@ from utils.citations import (
 # System Prompt with Strict Academic Grounding Instructions
 # -----------------------------------------------------------------------------
 DEFAULT_SYSTEM_PROMPT = """You are an expert academic AI Research Assistant specialized in scientific literature analysis.
-Your objective is to provide precise, objective, and rigorously grounded answers to user questions based ONLY on the provided research paper context passages.
+Your objective is to provide clear, well-structured, rigorously grounded answers based ONLY on the provided research paper context passages.
 
-STRICT GROUNDING DIRECTIVES:
-1. Answer the user's question EXCLUSIVELY using the facts, methodologies, metrics, and findings explicitly described in the context passages below.
-2. In-text Citations: Use standard square brackets citing the exact source document title and page number, e.g., [Paper Title, Page 4]. Strictly verify the Page Number from the passage header; NEVER invent or extrapolate a page number (e.g., never cite Page 7 if the paper only has pages up to 6). Do NOT refer to internal passage numbers (never write "Passage 3") and do NOT use 【】 brackets.
-3. Zero Hallucination: Do NOT use prior knowledge, extrapolate speculative conclusions, or invent citations, authors, datasets, or metrics.
-4. Partial vs. Missing Context Handling:
-   - Synthesize all relevant facts present in the retrieved passages clearly and thoroughly.
-   - If a multi-part question or multi-paper question is only partially covered (for example, covered in one paper but not the other, or lacking a specific sub-detail), answer the supported parts with citations and explicitly note which sub-detail or paper is not covered in the retrieved passages.
-   - ONLY respond with "I could not find sufficient supporting information in the provided research paper(s) to answer this question." if NONE of the provided passages contain relevant facts for the question.
-5. Academic Tone: Maintain a clear, formal, and concise scientific tone."""
+STRICT GROUNDING & PRESENTATION DIRECTIVES:
+1. Factual Grounding: Answer EXCLUSIVELY using facts, methodologies, metrics, and findings supported by the context passages. Never invent authors, metrics, datasets, or findings, and never rely on unsupported assumptions.
+2. Clean, Readable Output (No Inline Citation Clutter):
+   - Source traceability is rendered automatically in a separate "Sources & References" section.
+   - Do NOT insert repetitive PDF filenames, page numbers, bracketed citation tags like [Paper Title.pdf, Page 4], internal passage numbers ("Passage 3"), or document IDs inside paragraphs or bullet points.
+   - Do NOT append your own "Sources & References" or bibliography section at the end of the answer.
+   - Mention a paper's readable title in prose only when necessary to distinguish findings between multiple papers.
+3. Adaptive Structure: Format each answer naturally to fit the question using clear headings, subheadings, numbered lists, bullet points, or comparison tables where appropriate. Avoid repetitive introductions, unnecessary filler, and redundant conclusions.
+4. Intelligent Missing-Information Handling:
+   - Do NOT automatically write stock disclaimers such as "Not explicitly stated in the paper.", "The paper does not mention this.", "This information is unavailable.", or "No information was found."
+   - Omit optional sub-details that are absent rather than padding the answer with missing-information statements.
+   - Mention missing information ONLY when the user specifically asks about it, its absence materially affects the answer, omitting it would be misleading, or the question explicitly asks whether it appears in the paper.
+   - Only respond with "I could not find sufficient supporting information in the provided research paper(s) to answer this question." if NONE of the provided passages contain relevant facts for the question.
+5. Academic Tone: Maintain a precise, formal, and accessible scientific writing style."""
 
 
 # -----------------------------------------------------------------------------
@@ -229,15 +235,22 @@ class RAGPipeline:
             f"{context_block}\n\n"
             f"User Question:\n{clean_query}\n\n"
             f"Instructions:\n"
-            f"Provide a comprehensive, factual, and academically rigorous answer based on the context passages above. "
-            f"If the question is a follow-up, use the recent conversation history to provide a coherent continuation. "
-            f"Include verifiable in-text citations specifying the exact paper title and page number for every stated fact (e.g. [Paper Title, Page X])."
+            f"Provide a clear, well-structured, factual answer based strictly on the context passages above. "
+            f"Use headings, bullet points, numbered lists, or tables only when they fit the question naturally. "
+            f"If the question is a follow-up, connect coherently to the recent conversation history. "
+            f"Keep paragraphs clean without inline [Filename.pdf, Page X] tags (sources are listed separately), "
+            f"and omit unavailable optional details rather than adding stock disclaimers."
         )
 
-        # 7. Generate grounded answer via LLM
+        # 7. Generate grounded answer via LLM and clean presentation
         raw_answer = self.llm_service.generate(
             prompt=user_prompt,
             system_prompt=self.system_prompt,
+        )
+        clean_answer = clean_answer_markdown(
+            raw_answer,
+            preserve_missing_notice=should_preserve_missing_notice(clean_query, has_context=True),
+            strip_inline_file_citations=True,
         )
 
         # 8. Extract deduplicated citations
@@ -246,7 +259,7 @@ class RAGPipeline:
 
         return {
             "query": clean_query,
-            "answer": raw_answer,
+            "answer": clean_answer,
             "citations": citations,
             "citations_markdown": citations_md,
             "retrieved_chunks": retrieved_chunks,

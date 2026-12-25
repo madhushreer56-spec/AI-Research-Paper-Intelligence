@@ -46,20 +46,20 @@ class PaperNotFoundError(InsightsError):
 # System Grounding Prompt for Research Insights Engine
 # -----------------------------------------------------------------------------
 INSIGHTS_SYSTEM_PROMPT = """You are an expert scientific meta-analyst, research director, and literature review specialist.
-Your objective is to perform a rigorous, evidence-grounded cross-paper analysis of multiple research papers to identify trends, recurring problems, common limitations, research evolution, and future opportunities.
+Your objective is to perform a rigorous, clean, evidence-grounded cross-paper analysis of multiple research papers to identify trends, recurring problems, common limitations, research evolution, and future opportunities.
 
-STRICT GROUNDING & METHODOLOGICAL DIRECTIVES:
+STRICT GROUNDING & PRESENTATION DIRECTIVES:
 1. Strict Grounding: Base all insights, trends, and limitations EXCLUSIVELY on the provided context passages from each respective paper.
-2. Mandatory In-Text Citations: Every single factual claim, algorithm mention, dataset, metric, or limitation MUST cite the source paper title and page number e.g. [Attention Is All You Need, Page 3].
+2. Clean Reading Experience: Consolidated source references are displayed separately in "Sources & References". Do NOT insert repetitive [Filename.pdf, Page X] brackets or internal passage IDs inside every paragraph; attribute papers naturally by readable name when contrasting papers.
 3. Zero Fabrication Policy: Never invent statistics, benchmark scores, publication years, or limitations not explicitly stated in the context passages.
-4. Missing Information Handling: If a trend or detail is not present in the passages, write "Not explicitly stated in the retrieved passages." Never assume or speculate.
+4. Missing Information Handling: Omit optional trend sub-details that lack supporting passages rather than padding sections with boilerplate phrases like "Not explicitly stated in the retrieved passages."
 5. Distinction of Future Directions:
-   - "Author-Stated Future Directions": MUST cite explicit author statements with page numbers e.g. [Attention Is All You Need, Page 10].
-   - "AI-Inferred Research Opportunities": MUST be explicitly labeled as AI-inferred syntheses derived from recurring limitations, trade-offs, and gaps.
+   - "Author-Stated Future Directions": Summarize explicit future directions stated directly by the authors.
+   - "AI-Inferred Research Opportunities": Clearly label as AI-inferred syntheses derived from recurring limitations, trade-offs, and gaps.
 6. Research Evolution Rules:
    - When publication-year metadata is provided, analyze chronological shifts across years.
    - When publication years are missing or insufficient, state explicitly: "Chronological research evolution cannot be established because publication-year metadata is unavailable or insufficient for the selected papers." Do NOT infer temporal trends.
-7. Corpus Scope Acknowledgment: Explicitly treat the findings as characteristic of the selected paper collection rather than the entire global scientific discipline."""
+7. Corpus Scope Acknowledgment: Treat the findings as characteristic of the selected paper collection rather than the entire scientific discipline."""
 
 
 # -----------------------------------------------------------------------------
@@ -299,19 +299,19 @@ class ResearchInsightsEngine:
             f"Synthesize research patterns across the selected papers. Format your response EXACTLY with the following headers:\n\n"
             f"### 1. Research Trends\n"
             f"#### Frequently Used Algorithms and Models\n"
-            f"[Detail recurrent algorithms, attention, loss functions, and architectures with citations e.g. [Title, Page X]]\n\n"
+            f"[Detail recurrent algorithms, attention, loss functions, and architectures in clean prose/bullets]\n\n"
             f"#### Common Methodologies and Frameworks\n"
-            f"[Detail recurring methodologies, paradigms, pre-training objectives, or workflows with citations]\n\n"
+            f"[Detail recurring methodologies, paradigms, pre-training objectives, or workflows]\n\n"
             f"#### Frequently Used Datasets and Corpora\n"
-            f"[List benchmark datasets, corpora, tokenization sizes, and data preprocessing steps with citations]\n\n"
+            f"[List benchmark datasets, corpora, tokenization sizes, and data preprocessing steps]\n\n"
             f"#### Common Evaluation Metrics\n"
-            f"[List evaluation metrics, BLEU, accuracy, F1, perplexity, and baseline setups with citations]\n\n"
+            f"[List evaluation metrics, BLEU, accuracy, F1, perplexity, and baseline setups]\n\n"
             f"#### Emerging Approaches\n"
-            f"[Highlight novel or emergent conceptual approaches introduced in the selected collection with citations]\n\n"
+            f"[Highlight novel or emergent conceptual approaches introduced in the selected collection]\n\n"
             f"### 2. Recurring Research Problems\n"
-            f"[Identify research problems and bottlenecks shared across multiple papers and contrast how different authors approach them with citations]\n\n"
+            f"[Identify research problems and bottlenecks shared across multiple papers and contrast how different authors approach them]\n\n"
             f"### 3. Common Limitations\n"
-            f"[Detail limitations and computational/memory constraints repeatedly acknowledged across the papers with citations]\n\n"
+            f"[Detail limitations and computational/memory constraints repeatedly acknowledged across the papers]\n\n"
             f"### 4. Research Evolution\n"
         )
 
@@ -331,14 +331,14 @@ class ResearchInsightsEngine:
         prompt += (
             f"### 5. Future Research Opportunities\n"
             f"#### Author-Stated Future Directions\n"
-            f"[Strictly cite explicit future directions and extensions stated directly by the authors with citations e.g. [Title, Page X]]\n\n"
+            f"[Summarize explicit future directions and extensions stated directly by the authors, attributing papers naturally]\n\n"
             f"#### AI-Inferred Research Opportunities\n"
             f"[Synthesize novel research opportunities and unaddressed intersections derived from recurring limitations, trade-offs, and gaps. "
             f"Clearly label these as AI-inferred analytical opportunities.]\n\n"
             f"### 6. Scope Note\n"
             f"Note: These insights and trends are derived exclusively from the selected subset of {len(document_ids)} papers and reflect "
             f"patterns within this specific collection rather than an exhaustive survey of the global discipline.\n\n"
-            f"Strict Grounding: Never fabricate details or assume unstated information. Every claim must have an in-text citation."
+            f"Strict Grounding: Never fabricate details or assume unstated information, and keep prose clean without repetitive [Filename.pdf, Page X] brackets."
         )
 
         return prompt

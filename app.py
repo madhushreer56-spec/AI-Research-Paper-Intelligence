@@ -11,10 +11,13 @@ Features:
 - Integrated PDF upload inside the Chat tab's bottom chat input
 """
 
+import html
+import json
 from pathlib import Path
 from typing import Any, Dict, List
 from dotenv import load_dotenv
 import streamlit as st
+import streamlit.components.v1 as components
 
 load_dotenv(
     dotenv_path=Path(__file__).resolve().parent / ".env",
@@ -43,6 +46,16 @@ from src.pdf_processor import (
 from src.rag_pipeline import RAGPipeline
 from src.research_tools import ResearchToolsEngine
 from src.summarizer import CANONICAL_DIMENSIONS, PaperSummarizer
+from utils.answer_formatter import (
+    build_clean_copy_text,
+    clean_answer_markdown,
+    format_comparison_for_display,
+    format_insights_for_display,
+    format_summary_for_display,
+    markdown_to_clean_plain_text,
+    markdown_to_rich_html,
+)
+from utils.citations import aggregate_source_references, format_aggregated_sources_markdown
 from utils.helpers import generate_doc_id
 
 # -----------------------------------------------------------------------------
@@ -60,22 +73,58 @@ st.markdown(
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-    html, body, [class*="css"] {
+    :root {
+        --rm-bg-main: #111827;
+        --rm-bg-sidebar: #1F2937;
+        --rm-bg-panel: #273449;
+        --rm-bg-input: #1F2937;
+        --rm-accent: #2563EB;
+        --rm-accent-hover: #3B82F6;
+        --rm-text-primary: #E5E7EB;
+        --rm-text-secondary: #9CA3AF;
+        --rm-border: #374151;
+    }
+
+    html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] {
+        background-color: #111827 !important;
+        color: #E5E7EB !important;
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    [data-testid="stHeader"] {
+        border-bottom: 1px solid #374151;
     }
 
     [data-testid="stDecoration"] {
         display: none;
     }
+
     .stMainBlockContainer {
         padding-top: 3.85rem !important;
         padding-bottom: 1rem !important;
-        max-width: 980px;
+        max-width: 960px;
     }
 
-    /* Sidebar Styling */
-    section[data-testid="stSidebar"] {
-        border-right: 1px solid rgba(128, 128, 128, 0.18);
+    /* Typography */
+    h1, h2, h3, h4, h5, h6, p, li, label, span {
+        color: #E5E7EB;
+    }
+    small, .stCaption, [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {
+        color: #9CA3AF !important;
+    }
+    a {
+        color: #60A5FA !important;
+    }
+    hr {
+        border-color: #374151 !important;
+    }
+
+    /* Sidebar Dark Navy Surface */
+    section[data-testid="stSidebar"],
+    section[data-testid="stSidebar"] > div {
+        background-color: #1F2937 !important;
+        border-right: 1px solid #374151 !important;
+        color: #E5E7EB !important;
     }
     section[data-testid="stSidebar"] .stVerticalBlock {
         gap: 0.45rem;
@@ -99,11 +148,12 @@ st.markdown(
         font-size: 1.15rem;
         font-weight: 700;
         letter-spacing: -0.01em;
+        color: #E5E7EB;
         padding: 4px 0 2px 0;
     }
     .brand-sub {
         font-size: 0.78rem;
-        opacity: 0.7;
+        color: #9CA3AF;
         margin-bottom: 10px;
     }
     .sidebar-section-label {
@@ -111,13 +161,159 @@ st.markdown(
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.04em;
-        opacity: 0.6;
+        color: #9CA3AF;
         margin: 10px 0 4px 0;
+    }
+
+    /* Buttons (Primary Accent #2563EB, Hover #3B82F6, Secondary #1F2937) */
+    button[kind="primary"],
+    [data-testid="baseButton-primary"] {
+        background-color: #2563EB !important;
+        color: #FFFFFF !important;
+        border: 1px solid #2563EB !important;
+        border-radius: 8px !important;
+    }
+    button[kind="primary"]:hover,
+    [data-testid="baseButton-primary"]:hover {
+        background-color: #3B82F6 !important;
+        border-color: #3B82F6 !important;
+    }
+    button[kind="secondary"],
+    [data-testid="baseButton-secondary"] {
+        background-color: #1F2937 !important;
+        color: #E5E7EB !important;
+        border: 1px solid #374151 !important;
+        border-radius: 8px !important;
+    }
+    button[kind="secondary"]:hover,
+    [data-testid="baseButton-secondary"]:hover {
+        background-color: #273449 !important;
+        border-color: #3B82F6 !important;
+        color: #FFFFFF !important;
+    }
+
+    /* Content Panels & Cards (#273449) */
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #273449 !important;
+        border: 1px solid #374151 !important;
+        border-radius: 12px !important;
+    }
+
+    /* Inputs (#1F2937) */
+    [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea,
+    input[type="text"],
+    input[type="password"],
+    input[type="email"] {
+        background-color: #1F2937 !important;
+        color: #E5E7EB !important;
+        border: 1px solid #374151 !important;
+        border-radius: 8px !important;
+    }
+    [data-testid="stTextInput"] input:focus,
+    [data-testid="stTextArea"] textarea:focus {
+        border-color: #2563EB !important;
+        box-shadow: 0 0 0 1px #2563EB !important;
+    }
+    [data-testid="stTextInput"] input::placeholder {
+        color: #9CA3AF !important;
+    }
+    [data-testid="stTextInput"] button {
+        background-color: transparent !important;
+        color: #9CA3AF !important;
+    }
+
+    /* Chat Bottom Container & Chat Input */
+    [data-testid="stBottom"],
+    [data-testid="stBottom"] > div,
+    [data-testid="stBottomBlockContainer"] {
+        background-color: #111827 !important;
+        border-top: 1px solid #374151;
+    }
+    [data-testid="stChatInput"],
+    [data-testid="stChatInput"] > div {
+        background-color: #1F2937 !important;
+        border: 1px solid #374151 !important;
+        border-radius: 12px !important;
+    }
+    [data-testid="stChatInput"] textarea {
+        background-color: #1F2937 !important;
+        color: #E5E7EB !important;
+    }
+    [data-testid="stChatInput"] textarea::placeholder {
+        color: #9CA3AF !important;
+    }
+    [data-testid="stChatInput"] button {
+        color: #E5E7EB !important;
+    }
+    [data-testid="stChatInput"] [data-testid="stChatInputSubmitButton"] {
+        background-color: #2563EB !important;
+        color: #FFFFFF !important;
+        border-radius: 8px !important;
+    }
+    [data-testid="stChatInput"] [data-testid="stChatInputSubmitButton"]:hover {
+        background-color: #3B82F6 !important;
+    }
+
+    /* Chat Message Bubbles */
+    [data-testid="stChatMessage"] {
+        background-color: #273449 !important;
+        border: 1px solid #374151 !important;
+        border-radius: 12px !important;
+        padding: 0.9rem 1.05rem !important;
+        margin-bottom: 0.65rem !important;
+    }
+    [data-testid="stChatMessage"][aria-label*="user"],
+    .stChatMessage:has([data-testid="stChatMessageAvatarUser"]) {
+        background-color: #1F2937 !important;
+    }
+
+    /* Collapsible Sources & References Expander */
+    [data-testid="stExpander"],
+    [data-testid="stExpander"] details {
+        background-color: #1F2937 !important;
+        border: 1px solid #374151 !important;
+        border-radius: 10px !important;
+        margin-top: 6px !important;
+    }
+    [data-testid="stExpander"] summary,
+    [data-testid="stExpander"] summary span,
+    [data-testid="stExpander"] summary p {
+        color: #E5E7EB !important;
+        font-weight: 500 !important;
+    }
+    [data-testid="stExpander"] summary:hover {
+        color: #3B82F6 !important;
+    }
+
+    /* Alerts & Status Callouts */
+    [data-testid="stAlert"] {
+        background-color: #1F2937 !important;
+        border: 1px solid #374151 !important;
+        border-radius: 10px !important;
+        color: #E5E7EB !important;
+    }
+    [data-testid="stSpinner"] p {
+        color: #9CA3AF !important;
+    }
+
+    /* Code Blocks */
+    pre, code {
+        background-color: #111827 !important;
+        color: #E5E7EB !important;
+        border-color: #374151 !important;
+    }
+
+    /* Copy Button Iframe Seamless Transparency */
+    [data-testid="stIFrame"],
+    iframe[title="streamlit_components_v1.html"] {
+        background: transparent !important;
+        border: none !important;
     }
 
     /* Top Single-Row Navigation Bar */
     .st-key-nav_tabs_bar {
-        border-bottom: 1px solid rgba(128, 128, 128, 0.18);
+        border-bottom: 1px solid #374151;
         padding-top: 2px;
         padding-bottom: 10px;
         margin-bottom: 12px;
@@ -128,7 +324,7 @@ st.markdown(
     }
     .st-key-nav_tabs_bar button {
         border-radius: 999px !important;
-        padding: 0.28rem 0.72rem !important;
+        padding: 0.28rem 0.78rem !important;
         min-height: 34px !important;
         font-size: 0.82rem !important;
         font-weight: 500 !important;
@@ -146,22 +342,24 @@ st.markdown(
         padding: 24px 16px;
     }
     .welcome-title {
-        font-size: 1.85rem;
+        font-size: 1.9rem;
         font-weight: 700;
         letter-spacing: -0.02em;
+        color: #E5E7EB;
         margin-bottom: 6px;
     }
     .welcome-subtitle {
         font-size: 1.02rem;
         font-weight: 500;
-        opacity: 0.82;
+        color: #E5E7EB;
+        opacity: 0.9;
         margin-bottom: 10px;
     }
     .welcome-desc {
         font-size: 0.92rem;
-        opacity: 0.65;
+        color: #9CA3AF;
         max-width: 520px;
-        line-height: 1.5;
+        line-height: 1.55;
     }
 
     /* Independent Scrolling Areas */
@@ -170,19 +368,43 @@ st.markdown(
         padding-right: 6px;
     }
     .st-key-result_scroll_area {
-        max-height: calc(100vh - 165px) !important;
-        padding-right: 8px;
+        max-height: calc(100vh - 175px) !important;
+        padding: 1rem 1.2rem !important;
+        background-color: #273449 !important;
+        border: 1px solid #374151 !important;
+        border-radius: 12px !important;
+        line-height: 1.62 !important;
     }
-    .st-key-result_scroll_area table {
+    .st-key-result_scroll_area table,
+    [data-testid="stMarkdownContainer"] table {
         width: 100%;
+        table-layout: fixed;
+        word-break: break-word;
+        overflow-wrap: anywhere;
         border-collapse: collapse;
         font-size: 0.9rem;
+        margin: 0.75rem 0;
+        background-color: #1F2937 !important;
     }
     .st-key-result_scroll_area th,
-    .st-key-result_scroll_area td {
-        padding: 8px 10px;
-        border: 1px solid rgba(128, 128, 128, 0.22);
+    [data-testid="stMarkdownContainer"] th {
+        background-color: #111827 !important;
+        color: #E5E7EB !important;
+        font-weight: 600;
+        text-align: left;
+        padding: 9px 11px;
+        border: 1px solid #374151 !important;
+    }
+    .st-key-result_scroll_area td,
+    [data-testid="stMarkdownContainer"] td {
+        padding: 8px 11px;
+        border: 1px solid #374151 !important;
+        color: #E5E7EB !important;
         vertical-align: top;
+    }
+    .st-key-result_scroll_area tr:nth-child(even) td,
+    [data-testid="stMarkdownContainer"] tr:nth-child(even) td {
+        background-color: #273449 !important;
     }
 
     /* Compact Attachment Chips in Chat Bottom Bar */
@@ -195,12 +417,15 @@ st.markdown(
         min-height: 26px !important;
         font-size: 0.78rem !important;
         line-height: 1.2 !important;
+        background-color: #1F2937 !important;
+        border: 1px solid #374151 !important;
+        color: #E5E7EB !important;
     }
 
     /* Result Page Header */
     .result-meta {
         font-size: 0.84rem;
-        opacity: 0.75;
+        color: #9CA3AF;
         margin-bottom: 10px;
     }
     </style>
@@ -305,18 +530,20 @@ def _render_auth_page() -> None:
             gap: 10px;
             font-size: 1.45rem;
             font-weight: 700;
+            color: #E5E7EB;
             margin-bottom: 4px;
         }
         .login-heading {
             text-align: center;
             font-size: 1.35rem;
             font-weight: 600;
+            color: #E5E7EB;
             margin-bottom: 4px;
         }
         .login-subtitle {
             text-align: center;
             font-size: 0.94rem;
-            opacity: 0.72;
+            color: #9CA3AF;
             margin-bottom: 18px;
         }
         </style>
@@ -641,21 +868,7 @@ with st.container(horizontal=True, wrap=False, gap="small", key="nav_tabs_bar"):
 # -----------------------------------------------------------------------------
 def _format_summary_markdown(title: str, sum_res: Dict[str, Any]) -> str:
     """Format a PaperSummarizer output dictionary into clean academic Markdown."""
-    parts = [f"### {title}\n"]
-    overall = sum_res.get("overall_summary", "").strip()
-    if overall:
-        parts.append(f"#### Executive Summary\n{overall}\n")
-    dims = sum_res.get("dimensions", {})
-    for k, cfg in CANONICAL_DIMENSIONS.items():
-        dim_title = cfg["title"]
-        dim_info = dims.get(dim_title) or dims.get(k) or {}
-        content = (
-            dim_info.get("content")
-            or dim_info.get("summary")
-            or "Not explicitly stated in the retrieved passages of this paper."
-        )
-        parts.append(f"#### {dim_title}\n{content}\n")
-    return "\n".join(parts)
+    return format_summary_for_display(title, sum_res)
 
 
 def _ingest_uploaded_files(
@@ -728,20 +941,147 @@ def _ingest_uploaded_files(
     return added_names
 
 
-def _render_citations(citations: List[Dict[str, Any]], label: str = "Sources") -> None:
-    """Render collapsible source citations cleanly with 1-based numbering."""
-    if not citations:
+def _render_copy_answer_button(clean_markdown: str, button_id: str) -> None:
+    """Render a dark-themed Copy Answer button copying clean HTML + formatted plain text."""
+    copy_plain = markdown_to_clean_plain_text(clean_markdown)
+    if not copy_plain:
         return
-    with st.expander(f"{label} ({len(citations)})", expanded=False):
-        for idx, cit in enumerate(citations, start=1):
-            cit_num = cit.get("citation_id") or idx
-            title = cit.get("paper_title", "Unknown Paper")
-            page = cit.get("page_number", "?")
-            score_pct = f"{cit.get('similarity_score', 0) * 100:.1f}%"
-            st.markdown(f"**[{cit_num}] {title}** — Page {page} · `Relevance: {score_pct}`")
-            snippet = cit.get("snippet", "")
-            if snippet:
-                st.caption(f"_{snippet}_")
+    copy_html = markdown_to_rich_html(clean_markdown)
+    safe_id = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in button_id)
+    plain_json = json.dumps(copy_plain)
+    html_json = json.dumps(copy_html)
+
+    btn_markup = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body {{
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        overflow: hidden;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }}
+      .copy-row {{
+        display: flex;
+        align-items: center;
+        padding: 2px 0;
+      }}
+      .copy-btn {{
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background-color: #1F2937;
+        color: #E5E7EB;
+        border: 1px solid #374151;
+        border-radius: 8px;
+        padding: 6px 13px;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+      }}
+      .copy-btn:hover {{
+        background-color: #273449;
+        border-color: #3B82F6;
+        color: #FFFFFF;
+      }}
+      .copy-btn.copied {{
+        background-color: #2563EB;
+        border-color: #2563EB;
+        color: #FFFFFF;
+      }}
+    </style>
+    </head>
+    <body>
+      <div class="copy-row">
+        <button id="btn_{safe_id}" class="copy-btn" type="button" data-testid="copy-answer-btn" aria-label="Copy Answer">
+          <span>📋 Copy Answer</span>
+        </button>
+      </div>
+      <script>
+        (function() {{
+          const btn = document.getElementById("btn_{safe_id}");
+          const plainText = {plain_json};
+          const richHtml = {html_json};
+
+          async function copyToClipboard() {{
+            let copied = false;
+            try {{
+              if (navigator.clipboard && window.ClipboardItem) {{
+                const item = new ClipboardItem({{
+                  "text/html": new Blob([richHtml], {{ type: "text/html" }}),
+                  "text/plain": new Blob([plainText], {{ type: "text/plain" }})
+                }});
+                await navigator.clipboard.write([item]);
+                copied = true;
+              }}
+            }} catch (e) {{}}
+
+            if (!copied) {{
+              try {{
+                if (navigator.clipboard && navigator.clipboard.writeText) {{
+                  await navigator.clipboard.writeText(plainText);
+                  copied = true;
+                }}
+              }} catch (e) {{}}
+            }}
+
+            if (!copied) {{
+              const ta = document.createElement("textarea");
+              ta.value = plainText;
+              ta.style.position = "fixed";
+              ta.style.left = "-9999px";
+              document.body.appendChild(ta);
+              ta.focus();
+              ta.select();
+              try {{
+                copied = document.execCommand("copy");
+              }} catch (e) {{}}
+              document.body.removeChild(ta);
+            }}
+
+            if (copied) {{
+              btn.classList.add("copied");
+              btn.setAttribute("data-copied", "true");
+              btn.innerHTML = "<span>✓ Copied Answer</span>";
+              setTimeout(() => {{
+                btn.classList.remove("copied");
+                btn.removeAttribute("data-copied");
+                btn.innerHTML = "<span>📋 Copy Answer</span>";
+              }}, 2000);
+            }}
+          }}
+
+          btn.addEventListener("click", copyToClipboard);
+        }})();
+      </script>
+    </body>
+    </html>
+    """
+    components.html(btn_markup, height=38, scrolling=False)
+
+
+def _render_sources_and_references(citations: List[Dict[str, Any]]) -> None:
+    """Render consolidated, deduplicated Sources & References only when valid metadata exists."""
+    aggregated = aggregate_source_references(citations)
+    if not aggregated:
+        return
+    sources_md = format_aggregated_sources_markdown(citations)
+    if not sources_md:
+        return
+    with st.expander(f"Sources & References ({len(aggregated)})", expanded=False):
+        st.markdown(sources_md)
+
+
+def _render_answer_footer(
+    clean_markdown: str, citations: List[Dict[str, Any]], button_id: str
+) -> None:
+    """Consistent Copy Answer + Sources & References rendering across all research operations."""
+    _render_copy_answer_button(clean_markdown, button_id=button_id)
+    _render_sources_and_references(citations)
 
 
 def _generate_and_store_result(
@@ -773,33 +1113,37 @@ def _generate_and_store_result(
 
         elif result_type == "comparison":
             comp_res = comparator.compare_papers(doc_ids, paper_titles=doc_titles)
-            answer_text = (
-                comp_res.get("markdown_report")
-                or comp_res.get("markdown_export")
-                or comp_res.get("raw_response", "")
-            )
+            answer_text = format_comparison_for_display(comp_res)
             citations = comp_res.get("citations", [])
 
         elif result_type == "literature_review":
             lit_res = research_tools.generate_literature_review(doc_ids)
-            answer_text = lit_res.get("review_markdown", "")
             citations = lit_res.get("citations", [])
+            answer_text = clean_answer_markdown(
+                lit_res.get("review_markdown", ""),
+                preserve_missing_notice=not bool(citations),
+                strip_inline_file_citations=True,
+            )
 
         elif result_type == "research_gaps":
             if len(doc_ids) >= 2:
                 gaps_res = insights_engine.generate_insights(doc_ids, paper_titles=doc_titles)
-                answer_text = gaps_res.get("markdown_report", "")
+                answer_text = format_insights_for_display(gaps_res)
                 citations = gaps_res.get("citations", [])
             else:
                 gap_query = (
                     "Identify the research gaps supported by this paper. "
-                    "Organize the response strictly into two clear sections: "
-                    "(1) Explicitly Stated Limitations & Future Directions (with exact [Paper Title, Page N] citations), and "
+                    "Organize the response cleanly into two sections: "
+                    "(1) Explicitly Stated Limitations & Future Directions, and "
                     "(2) Inferred Research Gaps derived from the methodology, scope, and constraints."
                 )
                 gap_res = rag_pipeline.answer_question(query=gap_query, document_id=doc_ids[0])
-                answer_text = gap_res.get("answer", "")
                 citations = gap_res.get("citations", [])
+                answer_text = clean_answer_markdown(
+                    gap_res.get("answer", ""),
+                    preserve_missing_notice=not bool(citations),
+                    strip_inline_file_citations=True,
+                )
 
         elif result_type == "methodology":
             meth_sections = []
@@ -808,9 +1152,14 @@ def _generate_and_store_result(
                 p_title = doc_titles.get(d_id, "Research Paper")
                 meth_res = research_tools.explain_methodology(d_id, beginner_friendly=False)
                 header = f"### {p_title}\n\n" if len(doc_ids) > 1 else ""
-                meth_sections.append(header + meth_res.get("explanation_markdown", ""))
+                meth_body = clean_answer_markdown(
+                    meth_res.get("explanation_markdown", ""),
+                    preserve_missing_notice=not bool(meth_res.get("citations")),
+                    strip_inline_file_citations=True,
+                )
+                meth_sections.append(header + meth_body)
                 for c in meth_res.get("citations", []):
-                    ckey = (c.get("paper_title"), c.get("page_number"))
+                    ckey = (c.get("document_id") or c.get("paper_title"), c.get("page_number"))
                     if ckey not in seen_cits:
                         seen_cits[ckey] = c
             answer_text = "\n\n---\n\n".join(meth_sections)
@@ -825,8 +1174,12 @@ def _generate_and_store_result(
                 filter_doc_ids=doc_ids if len(doc_ids) > 1 else None,
                 document_id=doc_ids[0] if len(doc_ids) == 1 else None,
             )
-            answer_text = find_res.get("answer", "")
             citations = find_res.get("citations", [])
+            answer_text = clean_answer_markdown(
+                find_res.get("answer", ""),
+                preserve_missing_notice=not bool(citations),
+                strip_inline_file_citations=True,
+            )
 
         conv_store.save_research_result(
             conversation_id=target_conv_id,
@@ -886,12 +1239,28 @@ if active_tab == "chat":
         )
     else:
         with st.container(height=540, border=False, autoscroll=True, key="chat_scroll_feed"):
-            for msg in messages:
+            for idx_m, msg in enumerate(messages):
                 avatar = "🧑‍💻" if msg["role"] == "user" else "🎓"
                 with st.chat_message(msg["role"], avatar=avatar):
-                    st.markdown(msg["content"])
                     if msg["role"] == "assistant":
-                        _render_citations(msg.get("citations", []))
+                        msg_citations = msg.get("citations", [])
+                        prev_user_query = ""
+                        if idx_m > 0 and messages[idx_m - 1].get("role") == "user":
+                            prev_user_query = messages[idx_m - 1].get("content", "")
+                        clean_msg = build_clean_copy_text(
+                            msg["content"],
+                            query=prev_user_query,
+                            has_context=bool(msg_citations),
+                        )
+                        st.markdown(clean_msg)
+                        if msg_citations or "Please attach at least one PDF" not in clean_msg:
+                            _render_answer_footer(
+                                clean_msg,
+                                msg_citations,
+                                button_id=f"chat_{msg.get('id', idx_m)}",
+                            )
+                    else:
+                        st.markdown(msg["content"])
 
     # Fixed bottom chat input + compact attachment chips (Exclusive to Chat tab)
     with st.bottom:
@@ -1000,11 +1369,11 @@ else:
     )
     stored_result = conv_store.get_research_result(conv_id, active_tab, user_id=current_user_id)
 
-    header_col, action_col = st.columns([5, 1.4], vertical_alignment="center")
+    header_col, action_col = st.columns([4.4, 1.8], vertical_alignment="center")
     with header_col:
         st.markdown(f"### {page_title}")
         if conv_doc_ids:
-            papers_str = ", ".join(f"`{conv_doc_titles[d]}`" for d in conv_doc_ids)
+            papers_str = ", ".join(f"<code>{html.escape(conv_doc_titles[d])}</code>" for d in conv_doc_ids)
             st.markdown(f'<div class="result-meta">Current papers: {papers_str}</div>', unsafe_allow_html=True)
         else:
             st.markdown(f'<div class="result-meta">{page_desc}</div>', unsafe_allow_html=True)
@@ -1074,6 +1443,15 @@ else:
                 else:
                     st.caption("Attach required papers in Chat to regenerate.")
 
+        res_citations = stored_result.get("citations", [])
+        clean_result_body = build_clean_copy_text(
+            stored_result.get("content", ""),
+            has_context=bool(res_citations),
+        )
         with st.container(height=580, border=True, key="result_scroll_area"):
-            st.markdown(stored_result.get("content", ""))
-            _render_citations(stored_result.get("citations", []), label="Verified Source Citations")
+            st.markdown(clean_result_body)
+        _render_answer_footer(
+            clean_result_body,
+            res_citations,
+            button_id=f"tab_{conv_id}_{active_tab}",
+        )
