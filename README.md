@@ -1,100 +1,100 @@
-# ResearchMate AI
-### Your Personal AI-Powered Research Assistant
+# ResearchMate AI – AI-Powered Research Assistant using RAG
 
-> An end-to-end, production-grade conversational AI platform for interacting with academic literature through natural language, automatic PDF ingestion, verifiable in-text page citations, structured 8-dimension summarization, multi-paper comparative analysis, research gap discovery, formal literature review generation, and interactive comprehension quizzes. Built from first principles with zero black-box orchestration frameworks.
+**Your Personal AI-Powered Research Assistant**
+
+ResearchMate AI is an end-to-end Retrieval-Augmented Generation (RAG) web application built with Python, Streamlit, PyMuPDF, Sentence Transformers, ChromaDB, SQLite, and the Groq API. It gives students, researchers, and engineers a dark-themed conversational workspace to upload academic PDFs, ask grounded research questions, generate structured summaries, compare multiple papers side by side, discover research gaps, draft literature reviews, inspect methodologies, and copy clean formatted answers with collapsible **Sources & References**.
+
+Every core stage — PDF parsing, text cleaning, page-isolated chunking, vector embedding, semantic retrieval, prompt grounding, and source aggregation — is implemented directly in modular Python without heavy black-box orchestration frameworks.
 
 ---
 
 ## Table of Contents
 
-1. [Overview](#overview)
+1. [Project Overview](#project-overview)
 2. [Problem Statement](#problem-statement)
-3. [Objectives](#objectives)
+3. [Project Objectives](#project-objectives)
 4. [Key Features](#key-features)
 5. [Technology Stack](#technology-stack)
 6. [System Architecture](#system-architecture)
-7. [RAG Workflow](#rag-workflow)
+7. [RAG Workflow Explained Step by Step](#rag-workflow-explained-step-by-step)
 8. [Project Folder Structure](#project-folder-structure)
-9. [Installation from Scratch](#installation-from-scratch)
+9. [Installation and Setup Instructions (Windows)](#installation-and-setup-instructions-windows)
 10. [Environment Variable Configuration](#environment-variable-configuration)
 11. [How to Run the Application](#how-to-run-the-application)
-12. [How to Use Each Feature](#how-to-use-each-feature)
-13. [Database and Embedding Explanation](#database-and-embedding-explanation)
-14. [Benchmarking Methodology](#benchmarking-methodology)
-15. [Testing Information](#testing-information)
-16. [Known Limitations](#known-limitations)
-17. [Future Enhancements](#future-enhancements)
+12. [How to Use ResearchMate AI](#how-to-use-researchmate-ai)
+13. [The Seven Research Tabs](#the-seven-research-tabs)
+14. [Authentication and Conversation Management](#authentication-and-conversation-management)
+15. [Database and Vector Storage Overview](#database-and-vector-storage-overview)
+16. [Testing and Verification](#testing-and-verification)
+17. [Screenshots](#screenshots)
+18. [Current Limitations](#current-limitations)
+19. [Future Enhancements](#future-enhancements)
+20. [Author and Repository](#author-and-repository)
 
 ---
 
-## Overview
+## Project Overview
 
-The **AI Research Paper Intelligence Platform** is a fully modular, interview-ready application that enables researchers, students, and academics to interact with scientific literature through natural language. It transforms static PDF research papers into a searchable, queryable, and comparable knowledge base powered by vector embeddings and large language models.
+Academic PDFs are dense, lengthy, and difficult to synthesize across multiple papers at once. **ResearchMate AI** turns uploaded PDFs into a persistent, searchable research workspace behind a clean ChatGPT-inspired dark interface:
 
-The entire RAG pipeline — from PDF parsing to grounded, citation-backed LLM responses — is implemented without opaque orchestration frameworks (no LangChain, no LlamaIndex), making every architectural decision transparent and explainable in technical interviews.
+- Users register and sign in with SQLite-backed accounts (`Create Account` / `Login`).
+- PDFs attached directly inside the chat input are automatically validated, processed, embedded (`all-MiniLM-L6-v2`), and indexed into ChromaDB behind the scenes.
+- Answers across all research tabs stay clean and copy-ready — avoiding repetitive inline `[Filename.pdf, Page X]` tags and redundant `"Not explicitly stated..."` filler — while preserving accurate, deduplicated page ranges inside a collapsible **Sources & References** section.
 
 ---
 
 ## Problem Statement
 
-Academic research produces thousands of papers across multiple domains. Researchers struggle to:
-- Quickly extract key ideas from dense multi-page papers
-- Find relevant passages across a large collection of documents
-- Ask natural-language questions grounded in specific papers
-- Compare methodologies and findings across multiple papers
-- Identify research trends, gaps, and future directions
+Researchers and students reviewing multiple scientific papers frequently run into the same bottlenecks:
 
-Traditional keyword search is inadequate. This platform uses **semantic search** and **LLM-powered synthesis** to solve these problems.
+- Keyword search misses conceptually related explanations expressed in different terminology.
+- Reading, summarizing, and cross-comparing methodologies, datasets, results, and limitations across multiple PDFs is slow and error-prone.
+- Generic AI responses often hallucinate facts, lose source traceability, or clutter paragraphs with repetitive citations that are awkward to copy into reports or assignments.
+- Single-session prototypes lose chat history, uploaded paper links, and generated analyses across restarts or mix data without user isolation.
+
+ResearchMate AI addresses these gaps through semantic vector retrieval, deterministic (`temperature=0.0`) Groq LLM synthesis, intelligent source aggregation, clean copy-ready formatting, and SQLite persistence per user account.
 
 ---
 
-## Objectives
+## Project Objectives
 
-1. Build a transparent, production-quality RAG pipeline from first principles
-2. Enable page-level citation tracking so every answer can be traced to its source
-3. Support structured 8-dimension paper summarization for academic analysis
-4. Enable multi-paper side-by-side comparative analysis
-5. Generate cross-paper research insights, trends, and future opportunities
-6. Provide quantitative performance benchmarking (latency, Precision@K, Recall@K, MRR)
-7. Maintain zero fabrication: if information is not in the text, state it explicitly
+1. **Automated End-to-End Ingestion:** Process uploaded research PDFs automatically in the background without exposing technical chunking or vector database steps in the UI.
+2. **Grounded RAG Question Answering:** Answer user questions strictly from retrieved paper passages with conversation history support for follow-up queries.
+3. **Clean, Copy-Ready Academic Outputs:** Structure responses with headings, lists, and comparison tables, paired with a one-click **Copy Answer** button that excludes source metadata and UI labels.
+4. **Accurate Source Consolidation:** Preserve document IDs and page metadata internally and render deduplicated, sorted page ranges (e.g., `Pages 3–4`) in **Sources & References**.
+5. **Seven Dedicated Research Workflows:** Provide independent tabs for Chat, Summary, Comparison, Literature Review, Research Gaps, Methodology, and Key Findings.
+6. **Persistent Accounts & Data Isolation:** Store user credentials securely with PBKDF2-SHA256 hashing in SQLite and isolate conversations, attached papers, and saved tab results per user.
 
 ---
 
 ## Key Features
 
-| Feature | Description |
-|---|---|
-| **📄 PDF Upload & Processing** | Validates and extracts page-wise text from research PDFs using PyMuPDF. Detects corrupted, encrypted, and scanned-only files. |
-| **🧹 Text Cleaning** | Normalizes whitespace, repairs hyphenated line breaks, removes control characters while preserving mathematical notation. |
-| **✂️ Semantic Chunking** | Sliding-window chunking with configurable overlap. Chunks are strictly page-isolated — they never cross page boundaries, ensuring verifiable citations. |
-| **🔢 Vector Embeddings** | Generates 384-dimensional L₂-normalized embeddings using `all-MiniLM-L6-v2`. Singleton model caching prevents redundant loads. |
-| **🗄️ ChromaDB Storage** | Persistent local vector database with HNSW cosine similarity indexing. Survives application restarts. |
-| **🔍 Semantic Search** | Retrieves top-K most semantically relevant passages using cosine similarity. Configurable similarity threshold filtering. |
-| **🤖 RAG Q&A** | Full Retrieval-Augmented Generation pipeline. Answers are grounded in retrieved passages with explicit page-level citations `[Paper Title, Page N]`. |
-| **📋 Paper Summarization** | Structured 8-dimension summarization: Problem Statement, Methodology, Dataset, Results, Limitations, Contributions, Future Work, Terminology. |
-| **⚖️ Multi-Paper Comparison** | Side-by-side 9-dimension comparison matrix across 2–5 papers. Identifies common approaches, key differences, and research gaps. |
-| **💡 Research Insights** | Cross-paper trend analysis, recurring problems, chronological evolution (when years available), author-stated vs AI-inferred opportunities. |
-| **📊 Performance Benchmarking** | Component latency profiling, IR quality evaluation (Precision@K, Recall@K, MRR), citation structural validity audit. CSV and Markdown export. |
+- **Account Registration & Authentication:** Full `Create Account` and `Login` flow (login by username or email, show/hide password toggle, salted PBKDF2-SHA256 password hashing).
+- **Direct Chat PDF Attachment:** Attach single or multiple PDFs using the `+` control inside the bottom chat bar with automatic status feedback and duplicate-upload protection.
+- **Clean, Structured Answers:** Adaptive formatting (headings, bullet/numbered lists, tables) without repetitive inline filename/page clutter or redundant missing-information disclaimers.
+- **Collapsible `Sources & References`:** Aggregates retrieved chunks per paper, removes duplicate pages, combines consecutive pages into ranges, and hides empty reference sections.
+- **One-Click `Copy Answer`:** Copies formatted rich HTML (for Word/Google Docs) and formatted plain text containing only the answer body.
+- **Seven Dedicated Research Tabs:** Independent views for Chat, Summary, Comparison, Literature Review, Research Gaps, Methodology, and Key Findings, with automatic outdated-result alerts when attached papers change.
+- **Persistent User-Scoped Workspaces:** Reopen previous conversations from the sidebar, start a fresh empty `New Research Chat` on every login, or delete conversations safely.
+- **Professional Dark Theme:** Consistent dark navy/charcoal UI (`#111827` / `#1F2937` / `#273449` with `#2563EB` accents) across authentication and all seven workspace tabs.
 
 ---
 
 ## Technology Stack
 
-| Component | Technology | Version |
+| Layer | Technology | Purpose in ResearchMate AI |
 |---|---|---|
-| **Frontend** | Streamlit | ≥ 1.35.0 |
-| **PDF Extraction** | PyMuPDF (`fitz`) | ≥ 1.24.0 |
-| **Embedding Model** | Sentence Transformers — `all-MiniLM-L6-v2` | ≥ 3.0.0 |
-| **Vector Database** | ChromaDB (local persistent) | ≥ 0.5.0 |
-| **LLM: Groq** | `openai/gpt-oss-120b` | via `groq` ≥ 0.9.0 |
-| **LLM: Gemini** | `gemini-2.0-flash` | via `google-genai` ≥ 3.0.0 |
-| **LLM: OpenAI** | `gpt-4o-mini` | via `requests` REST |
-| **Data Handling** | Pandas | ≥ 2.2.0 |
-| **Config** | python-dotenv | ≥ 1.0.1 |
-| **Testing** | Pytest | ≥ 8.2.0 |
-| **Language** | Python | 3.11+ |
-
-> **No LangChain. No LlamaIndex.** Every component is implemented directly so the mechanics are transparent and interview-ready.
+| **Language** | Python 3.11+ | Core application, pipelines, and utilities |
+| **Frontend UI** | Streamlit | Conversational dark UI, tabs, sidebar, bottom chat input, clipboard button |
+| **PDF Processing** | PyMuPDF (`fitz`) | Page-wise text extraction, corruption/encryption/scanned-PDF checks |
+| **Embeddings** | Sentence Transformers (`all-MiniLM-L6-v2`) | 384-dimensional L₂-normalized semantic vectors |
+| **Vector Store** | ChromaDB (persistent local) | Cosine-similarity HNSW index and document metadata storage |
+| **LLM Inference** | Groq API (`groq`, default `openai/gpt-oss-120b`) | Deterministic (`temperature=0.0`) grounded academic synthesis |
+| **Relational Database** | SQLite (`sqlite3`) | User accounts, conversations, chat messages, attachments, and tab results |
+| **Data Processing** | Pandas | Multi-paper comparison matrix representation |
+| **Configuration** | `python-dotenv` | Environment variable management via `.env` |
+| **Testing** | Pytest | Automated unit and integration test suite |
+| **Version Control** | Git & GitHub | Source control and repository hosting |
 
 ---
 
@@ -102,81 +102,47 @@ Traditional keyword search is inadequate. This platform uses **semantic search**
 
 ```mermaid
 flowchart TD
-    subgraph Ingestion["1. Document Ingestion"]
-        PDF[Research Paper PDFs] --> PyMuPDF[PyMuPDF Extractor\nPage-wise text + page numbers]
-        PyMuPDF --> Cleaner[Text Cleaner\nNormalize whitespace, repair hyphens]
-        Cleaner --> Chunker[Sliding Window Chunker\nPage-isolated chunks with overlap]
+    UI["Streamlit Dark UI (app.py)<br/>Login / Create Account · Sidebar · 7 Research Tabs"]
+
+    subgraph AuthPersist["Authentication & Relational Persistence (SQLite)"]
+        Auth["Auth Service (src/auth.py)<br/>PBKDF2-SHA256 Hashing"]
+        SQLite[("SQLite DB (database/conversations.db)<br/>users · conversations · messages<br/>conversation_documents · conversation_results")]
+        Auth <--> SQLite
     end
 
-    subgraph Vectorization["2. Embedding & Storage"]
-        Chunker --> SBERT[Sentence Transformers\nall-MiniLM-L6-v2 → 384-dim vectors]
-        SBERT --> ChromaDB[(ChromaDB\nPersistent HNSW cosine index)]
+    subgraph Ingestion["Automatic PDF Ingestion (DocumentManager)"]
+        Upload["Chat PDF Upload"] --> PDFProc["PDFProcessor (PyMuPDF)<br/>Page-wise text + page numbers"]
+        PDFProc --> Cleaner["TextCleaner<br/>Whitespace & hyphen repair"]
+        Cleaner --> Chunker["TextChunker<br/>Page-isolated chunks + overlap"]
+        Chunker --> Embedder["EmbeddingService<br/>all-MiniLM-L6-v2 (384-dim vectors)"]
+        Embedder --> Chroma[("ChromaDB (database/chroma_db/)<br/>Persistent cosine vector store")]
     end
 
-    subgraph Retrieval["3. Semantic Retrieval"]
-        UserQuery[User Research Query] --> QueryEmbed[Embed Query\n384-dim vector]
-        QueryEmbed --> SimilaritySearch[Cosine Similarity Search\nTop-K ranked results]
-        ChromaDB -.-> SimilaritySearch
-        SimilaritySearch --> RankedChunks[Context Chunks\nWith paper title + page number]
+    subgraph Synthesis["Retrieval, Synthesis & Formatting"]
+        Retriever["Retriever (src/retriever.py)<br/>Top-K & balanced multi-paper search"]
+        Chroma -.-> Retriever
+        Retriever --> Engines["Research Engines<br/>RAGPipeline · PaperSummarizer · PaperComparator<br/>ResearchInsightsEngine · ResearchToolsEngine"]
+        Engines --> LLM["Groq LLM (src/llm_service.py)<br/>openai/gpt-oss-120b (temp=0.0)"]
+        LLM --> Formatter["AnswerFormatter & Citation Aggregator<br/>Clean body · Deduped page ranges"]
     end
 
-    subgraph Generation["4. LLM Synthesis"]
-        RankedChunks --> PromptTemplate[Grounded Prompt\nContext + query assembled]
-        UserQuery --> PromptTemplate
-        PromptTemplate --> LLM[Configured LLM\nGroq / Gemini / OpenAI]
-        LLM --> CitedResponse[Answer with Citations\n[Paper Title, Page N]]
-    end
-
-    subgraph Analysis["5. Higher-Level Analysis"]
-        ChromaDB -.-> Summarizer[8-Dimension Summarizer]
-        ChromaDB -.-> Comparator[Multi-Paper Comparison Matrix]
-        ChromaDB -.-> Insights[Cross-Paper Research Insights]
-    end
-
-    subgraph Evaluation["6. Benchmarking"]
-        ChromaDB -.-> Benchmark[Performance Profiler\nLatency · Precision@K · MRR · Citation Audit]
-    end
+    UI <--> Auth
+    UI --> Upload
+    UI --> Engines
+    Formatter --> UI
+    UI <--> SQLite
 ```
 
 ---
 
-## RAG Workflow
+## RAG Workflow Explained Step by Step
 
-**Step-by-step: from user query to grounded answer**
-
-```
-1. USER QUERY:  "What attention mechanism does the paper use?"
-
-2. EMBED QUERY:
-   query_vector = SentenceTransformer.encode(query)
-   # → 384-dimensional float32 vector, L₂ normalized
-
-3. VECTOR SEARCH:
-   results = ChromaDB.query(query_embeddings=[query_vector], n_results=5)
-   # Returns top-5 chunks by cosine similarity
-
-4. CONTEXT ASSEMBLY:
-   context = ""
-   For each chunk:
-       context += f"[Passage {i}] Source: {paper_title}, Page {page_number}\n{text}"
-
-5. PROMPT CONSTRUCTION:
-   system_prompt = "You are a research assistant. Answer ONLY using the provided context.
-                   Include [Paper Title, Page N] citations for every claim."
-   user_prompt   = f"Context:\n{context}\n\nQuestion: {query}"
-
-6. LLM CALL (temperature=0.0 for determinism):
-   answer = LLMService.generate(user_prompt, system_prompt)
-
-7. CITATION EXTRACTION:
-   citations = extract_citations(retrieved_chunks)
-   # Deduplicates by (paper_title, page_number)
-
-8. RESPONSE:
-   Answer text + verified source citations
-```
-
-**Key design decision:** Temperature is set to `0.0` to maximize output reproducibility. This is critical for academic grounding — the LLM must not creatively extrapolate from retrieved context.
+1. **PDF Ingestion & Page Isolation:** When you attach a PDF in Chat, `DocumentManager` validates the file (rejecting invalid, corrupted, password-protected, or scanned image-only PDFs), extracts text page by page with PyMuPDF, cleans formatting artifacts, and splits text into overlapping chunks (`CHUNK_SIZE=1000`, `CHUNK_OVERLAP=200` characters) without crossing page boundaries.
+2. **Vector Indexing:** `EmbeddingService` converts each chunk into a 384-dimensional L₂-normalized vector via `all-MiniLM-L6-v2` and stores it in ChromaDB alongside `document_id`, `paper_title`, `page_number`, and `chunk_index` metadata.
+3. **Query Contextualization & Semantic Search:** When you ask a question (including short follow-ups), `RAGPipeline` contextualizes the query using recent chat history and embeds it into the same 384-dimensional vector space. `Retriever` retrieves the top-K relevant passages filtered strictly to the PDFs attached to the active conversation (using balanced retrieval across multiple papers).
+4. **Grounded Prompting & Groq Synthesis:** Retrieved passages are assembled with source metadata (`build_rag_context`) and sent to the Groq LLM (`openai/gpt-oss-120b`, `temperature=0.0`) with instructions to answer exclusively from the context, avoid filler disclaimers for absent optional details, and keep prose clean.
+5. **Post-Processing & Source Aggregation:** `clean_answer_markdown` removes any stray inline `[Filename.pdf, Page X]` tags or trailing duplicate reference lists, while `extract_citations` and `aggregate_source_references` group verified sources by document ID, deduplicate pages, and merge consecutive pages into clean ranges (for example, `Pages 3–4`) inside the collapsible **Sources & References** section.
+6. **Clean Copy Output:** Clicking **Copy Answer** exports the formatted answer body (rich HTML + clean plain text) without source metadata or UI elements.
 
 ---
 
@@ -184,368 +150,282 @@ flowchart TD
 
 ```text
 AI-Research-Paper-Intelligence/
+├── app.py                                   # Main Streamlit app (auth gate, dark UI, Chat & 7 tabs)
+├── pytest.ini                               # Pytest configuration (testpaths = tests)
+├── requirements.txt                         # Python package dependencies
+├── .env.example                             # Environment variable template (placeholders only)
+├── .gitignore                               # Excludes .env, venv/, databases, uploaded PDFs, caches
+├── README.md                                # Project documentation
 │
-├── app.py                          # Streamlit application — navigation & all UI sections
+├── .streamlit/
+│   └── config.toml                          # Streamlit dark theme configuration
 │
 ├── config/
-│   └── settings.py                 # Centralized config: paths, hyperparameters, API keys from .env
+│   └── settings.py                          # Paths, chunking, embedding, and Groq settings
 │
-├── src/                            # Core source modules (all implemented from scratch)
+├── src/
 │   ├── __init__.py
-│   ├── pdf_processor.py            # Phase 2: PyMuPDF extraction, validation, page isolation
-│   ├── text_cleaner.py             # Phase 3: Text normalization, hyphen repair, control char removal
-│   ├── text_chunker.py             # Phase 3: Sliding-window chunking, page-isolated segments
-│   ├── embeddings.py               # Phase 4: Sentence Transformers wrapper, singleton caching
-│   ├── vector_store.py             # Phase 5: ChromaDB persistent store, HNSW index management
-│   ├── retriever.py                # Phase 6: Semantic search, score thresholding, top-K clamping
-│   ├── llm_service.py              # Phase 7: Multi-provider LLM client (Groq/Gemini/OpenAI)
-│   ├── rag_pipeline.py             # Phase 7: Full RAG orchestration: retrieve → prompt → generate
-│   ├── summarizer.py               # Phase 8: 8-dimension structured paper summarizer
-│   ├── comparator.py               # Phase 9: Multi-paper comparison matrix engine
-│   ├── insights.py                 # Phase 10: Cross-paper trend and opportunity analysis
-│   └── benchmark.py                # Phase 11: Latency profiler, IR metrics, citation audit
+│   ├── auth.py                              # User registration, login, PBKDF2-SHA256 verification
+│   ├── conversation_store.py                # SQLite schema & user-scoped persistence
+│   ├── document_manager.py                  # Automated PDF ingestion & validation orchestrator
+│   ├── pdf_processor.py                     # PyMuPDF extraction & PDF error detection
+│   ├── text_cleaner.py                      # Academic text cleaning & watermark removal
+│   ├── text_chunker.py                      # Sliding-window, page-isolated chunking
+│   ├── embeddings.py                        # Sentence Transformers wrapper (all-MiniLM-L6-v2)
+│   ├── vector_store.py                      # Persistent ChromaDB storage & queries
+│   ├── retriever.py                         # Semantic & balanced multi-document retrieval
+│   ├── llm_service.py                       # LLM client integration (Groq active)
+│   ├── rag_pipeline.py                      # Conversational RAG Q&A orchestration
+│   ├── summarizer.py                        # 8-dimension structured paper summarizer
+│   ├── comparator.py                        # Multi-paper comparison matrix engine
+│   ├── insights.py                          # Cross-paper research gaps & trends engine
+│   ├── research_tools.py                    # Literature review, methodology explainer, quiz, exports
+│   └── benchmark.py                         # Developer benchmarking & IR metrics utilities
 │
 ├── utils/
 │   ├── __init__.py
-│   ├── citations.py                # Citation formatting, context assembly, deduplication
-│   └── helpers.py                  # File I/O utilities: unique paths, doc ID generation, size formatting
+│   ├── answer_formatter.py                  # Clean markdown formatting, HTML/plain copy converters
+│   ├── citations.py                         # Context assembly, citation extraction, page-range aggregation
+│   └── helpers.py                           # Safe filenames & deterministic document ID hashing
 │
-├── tests/                          # Automated test suite (166 tests total)
-│   ├── __init__.py
-│   ├── test_imports.py             # Dependency resolution (6 tests)
-│   ├── test_phase1_setup.py        # Project setup & config (4 tests)
-│   ├── test_pdf_processor.py       # PDF extraction & validation (11 tests)
-│   ├── test_text_cleaner.py        # Text normalization (11 tests)
-│   ├── test_text_chunker.py        # Chunking engine (8 tests)
-│   ├── test_embeddings.py          # Embedding generation (12 tests)
-│   ├── test_vector_store.py        # ChromaDB operations (13 tests)
-│   ├── test_retriever.py           # Semantic retrieval (13 tests)
-│   ├── test_llm_service.py         # LLM provider client (15 tests)
-│   ├── test_rag_pipeline.py        # RAG pipeline (12 tests)
-│   ├── test_summarizer.py          # Summarization engine (17 tests)
-│   ├── test_comparator.py          # Comparison matrix (11 tests)
-│   ├── test_insights.py            # Research insights (13 tests)
-│   └── test_benchmark.py           # Benchmarking module (20 tests)
+├── docs/                                    # Technical & interview documentation
+│   ├── ARCHITECTURE.md
+│   ├── RAG_WORKFLOW.md
+│   ├── DATABASE_DESIGN.md
+│   ├── EVALUATION.md
+│   ├── API_AND_CONFIGURATION.md
+│   └── INTERVIEW_PREPARATION.md
 │
-├── docs/                           # Technical documentation
-│   ├── ARCHITECTURE.md             # Module responsibilities and data flow
-│   ├── RAG_WORKFLOW.md             # Detailed RAG pipeline walkthrough
-│   ├── DATABASE_DESIGN.md          # ChromaDB schema and persistence design
-│   ├── EVALUATION.md               # Benchmarking and evaluation methodology
-│   ├── API_AND_CONFIGURATION.md    # Environment variables and configuration guide
-│   └── INTERVIEW_PREPARATION.md   # 55 Q&As for technical interviews and viva
+├── tests/                                   # Automated test suite (220 tests across 20 files)
+│   └── test_*.py
 │
 ├── data/
-│   ├── uploaded_papers/            # Uploaded PDF files (git-ignored)
-│   └── processed/                  # Processed text artifacts (git-ignored)
+│   ├── uploaded_papers/                     # Local PDF workspace directory (git-ignored)
+│   └── processed/                           # Local processed artifacts directory (git-ignored)
 │
-├── database/
-│   └── chroma_db/                  # ChromaDB persistent store (git-ignored)
-│
-├── .env                            # Local environment variables — NEVER commit this file
-├── .env.example                    # Safe template with placeholder values only
-├── .gitignore                      # Excludes .env, venv, database, model cache
-├── pytest.ini                      # Pytest configuration (testpaths=tests)
-├── requirements.txt                # Python dependency manifest
-└── README.md                       # This file
+└── database/                                # Local SQLite & ChromaDB storage (git-ignored)
 ```
 
 ---
 
-## Installation from Scratch
+## Installation and Setup Instructions (Windows)
 
 ### Prerequisites
 
-- Python 3.11.x (verify with `python --version`)
-- Git
-- An API key from at least one of: [Groq](https://console.groq.com), [Google AI Studio](https://aistudio.google.com), or [OpenAI](https://platform.openai.com)
-- Internet access for first-time model download (~90 MB for `all-MiniLM-L6-v2`)
+- **Python 3.11+** (`python --version`)
+- **Git** (`git --version`)
+- A **Groq API key** from [console.groq.com](https://console.groq.com)
+- Internet access on first run to download the `all-MiniLM-L6-v2` embedding model (~90 MB)
 
-### Step 1: Clone the Repository
+### Step-by-Step Setup (PowerShell)
 
-```powershell
-git clone https://github.com/YOUR_USERNAME/AI-Research-Paper-Intelligence.git
-cd AI-Research-Paper-Intelligence
-```
+1. **Clone the repository:**
+   ```powershell
+   git clone https://github.com/madhushreer56-spec/AI-Research-Paper-Intelligence.git
+   cd AI-Research-Paper-Intelligence
+   ```
 
-### Step 2: Create and Activate a Virtual Environment
+2. **Create and activate a virtual environment:**
+   ```powershell
+   python -m venv venv
+   .\venv\Scripts\Activate.ps1
+   ```
 
-```powershell
-# Windows (PowerShell)
-python -m venv venv
-.\venv\Scripts\Activate.ps1
+3. **Install dependencies:**
+   ```powershell
+   python -m pip install --upgrade pip
+   pip install -r requirements.txt
+   ```
 
-# macOS / Linux
-python3 -m venv venv
-source venv/bin/activate
-```
-
-### Step 3: Install Dependencies
-
-```powershell
-pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-> **First run note:** Sentence Transformers will download the `all-MiniLM-L6-v2` model (~90 MB) automatically and cache it locally. Subsequent runs load from cache instantly.
-
-### Step 4: Configure Environment Variables
-
-```powershell
-# Copy the template
-copy .env.example .env
-```
-
-Open `.env` and fill in your API key:
-
-```env
-# Choose your LLM provider
-LLM_PROVIDER=groq
-
-# Set only the key for your chosen provider
-GROQ_API_KEY=gsk_your_actual_groq_key_here
-
-# Leave others blank or with placeholder values
-GEMINI_API_KEY=your_gemini_api_key_here
-OPENAI_API_KEY=your_openai_api_key_here
-```
-
-### Step 5: Verify Installation
-
-```powershell
-.\venv\Scripts\pytest.exe -v
-```
-
-Expected result: `166 passed` in approximately 60–90 seconds.
-
-### Step 6: Launch the Application
-
-```powershell
-.\venv\Scripts\streamlit.exe run app.py
-```
-
-The browser will open automatically at `http://localhost:8501`.
+4. **Create your `.env` file from the template:**
+   ```powershell
+   copy .env.example .env
+   ```
+   Open `.env` in an editor and set your Groq API key (`GROQ_API_KEY`).
 
 ---
 
 ## Environment Variable Configuration
 
-| Variable | Type | Default | Description |
-|---|---|---|---|
-| `LLM_PROVIDER` | string | `groq` | Active LLM provider. Must be `groq`, `gemini`, or `openai`. |
-| `GROQ_API_KEY` | string | `""` | Groq API key. Get from [console.groq.com](https://console.groq.com). Free tier available. |
-| `GEMINI_API_KEY` | string | `""` | Google Gemini API key. Get from [aistudio.google.com](https://aistudio.google.com). Free tier available. |
-| `OPENAI_API_KEY` | string | `""` | OpenAI API key. Get from [platform.openai.com](https://platform.openai.com). Paid only. |
-| `GROQ_MODEL` | string | `openai/gpt-oss-120b` | Groq model identifier. |
-| `GEMINI_MODEL` | string | `gemini-2.0-flash` | Gemini model identifier. |
-| `OPENAI_MODEL` | string | `gpt-4o-mini` | OpenAI model identifier. |
-| `EMBEDDING_MODEL_NAME` | string | `all-MiniLM-L6-v2` | Sentence Transformers model name. |
-| `CHUNK_SIZE` | integer | `500` | Approximate word count per text chunk. |
-| `CHUNK_OVERLAP` | integer | `100` | Overlap in words between adjacent chunks. |
-| `UPLOAD_DIR` | path | `data/uploaded_papers` | Directory where uploaded PDFs are saved. |
-| `PROCESSED_DIR` | path | `data/processed` | Directory for processed text artifacts. |
-| `CHROMA_DIR` | path | `database/chroma_db` | ChromaDB persistent storage directory. |
+Update `.env` locally with your Groq credentials (never commit `.env` to GitHub — it is excluded by `.gitignore`):
 
-> **Security note:** Never commit your `.env` file. It is listed in `.gitignore`. Only commit `.env.example` which contains placeholder values.
+```env
+LLM_PROVIDER=groq
+GROQ_MODEL=openai/gpt-oss-120b
+GROQ_API_KEY=your_groq_api_key_here
+
+EMBEDDING_MODEL_NAME=all-MiniLM-L6-v2
+CHUNK_SIZE=1000
+CHUNK_OVERLAP=200
+
+UPLOAD_DIR=data/uploaded_papers
+PROCESSED_DIR=data/processed
+CHROMA_DIR=database/chroma_db
+CONVERSATION_DB_PATH=database/conversations.db
+```
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_PROVIDER` | `groq` | Active LLM backend provider (`groq`). |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Default Groq model identifier used across Chat and all analysis tabs. |
+| `GROQ_API_KEY` | `""` | Your personal Groq API key. |
+| `EMBEDDING_MODEL_NAME` | `all-MiniLM-L6-v2` | Sentence Transformers embedding model (384 dimensions). |
+| `CHUNK_SIZE` | `1000` | Target character length per text chunk. |
+| `CHUNK_OVERLAP` | `200` | Character overlap between consecutive chunks on the same page. |
+| `UPLOAD_DIR` | `data/uploaded_papers` | Folder for uploaded paper staging. |
+| `PROCESSED_DIR` | `data/processed` | Folder for processed artifacts. |
+| `CHROMA_DIR` | `database/chroma_db` | Local persistent ChromaDB vector directory. |
+| `CONVERSATION_DB_PATH` | `database/conversations.db` | Local SQLite database storing users, chats, and results. |
 
 ---
 
 ## How to Run the Application
 
+From the project root directory in PowerShell:
+
 ```powershell
-# From the project root with the virtual environment activated:
 .\venv\Scripts\streamlit.exe run app.py
-
-# Or with standard Python:
-python -m streamlit run app.py
 ```
 
-Navigate to `http://localhost:8501` in your browser.
+Open your browser at:
+
+```text
+http://localhost:8501
+```
 
 ---
 
-## How to Use Each Feature
+## How to Use ResearchMate AI
 
-### 1. Upload Research Papers
-- Select **"📄 Upload & Process Papers"** in the sidebar.
-- Drag and drop one or more PDF files (text-based, not scanned images).
-- The system validates the PDF, extracts page-wise text, generates embeddings, and stores them in ChromaDB.
-- Each paper is assigned a unique `doc_id` based on its filename and content hash.
-
-### 2. Semantic Question Answering (RAG)
-- Select **"💬 Ask Research Questions"** in the sidebar.
-- Type a natural-language question (e.g., *"What dataset was used to evaluate the model?"*).
-- Optionally filter results to a specific uploaded paper.
-- The system retrieves the top-K most relevant passages, assembles them into a grounded prompt, and returns an LLM-generated answer with explicit page citations.
-
-### 3. Paper Summarization
-- Select **"📋 Summarize Papers"** in the sidebar.
-- Choose a paper from the dropdown.
-- Select one or more of the 8 canonical academic dimensions to summarize:
-  - Problem Statement, Methodology, Dataset & Experiments, Results & Performance, Limitations, Contributions, Future Work, Key Terminology
-- Use **Comprehensive Mode** to generate all 8 dimensions in one pass.
-
-### 4. Multi-Paper Comparison
-- Select **"⚖️ Compare Papers"** in the sidebar.
-- Select 2 to 5 papers from the multi-select dropdown.
-- The system generates a side-by-side 9-dimension comparison matrix covering: Problem, Approach, Architecture, Dataset, Evaluation Metrics, Results, Limitations, Novelty, and Future Work.
-- Export the matrix as a Markdown file.
-
-### 5. Research Insights
-- Select **"💡 Research Insights"** in the sidebar.
-- Select 2 or more papers.
-- The system analyzes: recurring problems, shared limitations, chronological evolution of approaches (when publication years are detected), author-stated future directions, and AI-inferred research opportunities.
-- **Important:** Author-stated opportunities (from paper text) are clearly distinguished from AI-inferred opportunities (reasoned by the LLM beyond the text).
-
-### 6. Performance Benchmarking
-- Select **"📊 Performance Benchmarking"** in the sidebar.
-- **Tab 1 — Component Latency:** Measures wall-clock time for each pipeline stage.
-- **Tab 2 — Retrieval Quality:** Evaluates Precision@K, Recall@K, and MRR against test query sets.
-- **Tab 3 — Citation Audit:** Validates citation structure (title existence, page bounds, lexical overlap).
-- Download results as CSV or Markdown report.
+1. **Create an Account & Sign In:** On first launch, switch to **Create Account**, fill in your Full Name, Email Address, Username, and Password, and submit. Once redirected to **Login**, sign in using either your username or email address and password.
+2. **Upload PDFs in Chat:** In the **Chat** tab, click the `+` attachment button inside the bottom input bar to upload one or multiple text-based PDF research papers. Wait briefly until the attachment chips display `Ready`.
+3. **Ask Questions & Follow Up:** Type natural-language research questions in the bottom chat box. ResearchMate AI uses conversation history for follow-ups and displays grounded answers, a **Copy Answer** button, and a collapsible **Sources & References** section.
+4. **Explore Any Research Tab:** Click any tab in the top navigation bar (**Summary**, **Comparison**, **Literature Review**, **Research Gaps**, **Methodology**, **Key Findings**) to view or generate dedicated analysis for the papers attached to your current chat.
+5. **Manage Conversations & Detach Papers:** Use `+ New Chat` in the sidebar to start a fresh thread, select saved conversations to resume them, click `✕` on a paper chip or sidebar chat to remove it, or click **Logout** when finished.
 
 ---
 
-## Database and Embedding Explanation
+## The Seven Research Tabs
 
-### Embedding Generation
+| Tab | Purpose | Paper Requirement |
+|---|---|---|
+| **1. Chat** | Conversational Q&A over attached PDFs with follow-up context, `Copy Answer`, and `Sources & References`. | 1+ uploaded PDFs |
+| **2. Summary** | Generates an Executive Summary plus structured academic dimensions (Problem & Objective, Methodology, Models & Algorithms, Dataset, Experiments & Results, Contributions, Limitations, Future Scope). | 1+ uploaded PDFs |
+| **3. Comparison** | Produces a side-by-side Markdown comparison matrix along with Common Approaches, Methodological Differences, and Research Gaps. | 2+ uploaded PDFs |
+| **4. Literature Review** | Synthesizes a connected academic literature review covering overview, paper-wise contributions, methodological comparison, consensus, limitations, gaps, and trajectory. | 1+ uploaded PDFs |
+| **5. Research Gaps** | Identifies recurring challenges and separates explicitly author-stated limitations/future directions from AI-inferred research opportunities. | 1+ PDFs (cross-paper trends with 2+) |
+| **6. Methodology** | Breaks down the core concept, processing pipeline, key algorithms/equations, inputs/outputs, and architectural strengths and trade-offs. | 1+ uploaded PDFs |
+| **7. Key Findings** | Extracts major empirical results, evaluation metrics, and primary scientific contributions across the attached paper(s). | 1+ uploaded PDFs |
 
-The embedding model `all-MiniLM-L6-v2` transforms a text chunk into a **384-dimensional floating-point vector**. This vector captures the semantic meaning of the text — similar concepts produce geometrically close vectors regardless of exact wording.
-
-```
-"The transformer attention mechanism"  →  [0.12, -0.34, 0.08, ..., 0.21]  (384 numbers)
-"Self-attention in neural networks"    →  [0.11, -0.33, 0.07, ..., 0.20]  (very close!)
-"The stock market crashed in 2008"     →  [-0.45, 0.78, -0.12, ..., 0.65]  (far away)
-```
-
-Embeddings are **L₂-normalized** (unit length), which makes cosine similarity equivalent to dot product, enabling faster computation.
-
-### ChromaDB Persistence
-
-ChromaDB stores:
-- The 384-dimensional embedding vector for each chunk
-- Metadata: `document_id`, `paper_title`, `page_number`, `chunk_index`, `chunk_id`, `total_pages`
-- The original text of each chunk
-
-Data is stored to disk at `database/chroma_db/`. The database survives application restarts — uploaded papers are **not lost** when you close the browser tab or stop the Streamlit server.
-
-### Why Cosine Similarity?
-
-Cosine similarity measures the **angle** between two vectors, not their magnitude. This is ideal for text: two chunks about "attention mechanisms" should be similar regardless of their length. Cosine similarity values range from -1 to 1; higher means more semantically similar.
+Each tab persists its generated output per conversation in SQLite and automatically warns you with a **Regenerate Now** option if you add or remove attached papers after generation.
 
 ---
 
-## Benchmarking Methodology
+## Authentication and Conversation Management
 
-### Component Latency
-
-Each pipeline stage is measured using `time.perf_counter()` (high-resolution wall-clock timer). This avoids drift from system clock adjustments and provides sub-millisecond precision.
-
-### Information Retrieval Metrics
-
-Given a set of test queries with known relevant documents:
-
-**Precision@K** — What fraction of the top-K results are relevant?
-```
-Precision@K = |Retrieved_K ∩ Relevant| / K
-```
-
-**Recall@K** — What fraction of all relevant results appear in the top-K?
-```
-Recall@K = |Retrieved_K ∩ Relevant| / |Relevant|
-```
-
-**Mean Reciprocal Rank (MRR)** — How quickly does the system surface the first correct result?
-```
-MRR = (1/|Q|) × Σ (1 / rank_of_first_relevant_result)
-```
-
-### Citation Validity Audit (Automated)
-
-The automated audit verifies **structural validity** only:
-1. ✅ Paper title exists in the ChromaDB database
-2. ✅ Page number is within bounds: `1 ≤ page ≤ total_pages`
-3. ✅ Lexical overlap between cited claim and retrieved chunk text
-
-> **Important distinction:** Automated citation checks verify **structural correctness** (does this citation point to a real page of a real paper?). They do **not** verify **semantic accuracy** (does the LLM faithfully represent what that page actually says?). Semantic verification requires human expert review.
+- **SQLite `users` Table:** Accounts are persisted in `database/conversations.db` (`user_id`, `full_name`, `email` unique, `username` unique, salted PBKDF2-SHA256 `password_hash`, `created_at`). Passwords are never stored or logged in plaintext.
+- **Validation & Security:** Registration enforces required fields, email syntax, valid usernames (`3–32` chars), minimum password complexity (8+ characters with uppercase, lowercase, and numeric characters), password confirmation, and case-insensitive email/username uniqueness.
+- **Fresh Workspace on Login:** Every login automatically opens a fresh, empty `New Research Chat` rather than jumping into an old thread, while keeping all your prior conversations accessible in the sidebar.
+- **Strict User Data Isolation:** All SQLite queries (`conversations`, `messages`, `conversation_documents`, `conversation_results`, `saved_insights`) filter by the authenticated `user_id` so one user cannot view, mutate, or delete another user's research data.
+- **Logout & Reload Safety:** Clicking **Logout** or performing a hard browser reload clears active session authentication keys and locks the workspace until re-authenticated, while leaving accounts and saved conversations intact on disk.
 
 ---
 
-## Testing Information
+## Database and Vector Storage Overview
 
-### Running Tests
+ResearchMate AI uses two complementary local stores under `database/`:
+
+1. **SQLite (`database/conversations.db`)** — Managed by `ConversationStore` (`src/conversation_store.py`):
+   - `users`: Registered user accounts and PBKDF2-SHA256 hashes.
+   - `conversations`: User-owned chat sessions (`user_id`, `title`, timestamps).
+   - `messages`: Ordered chat turns with serialized `citations` metadata and duplicate suppression.
+   - `conversation_documents`: Maps attached ChromaDB `document_id`s to specific conversations.
+   - `conversation_results`: Stores independent results per tab (`summary`, `comparison`, `literature_review`, `research_gaps`, `methodology`, `key_findings`) alongside source `document_ids` for staleness detection.
+   - `saved_insights`: User-scoped saved insights storage.
+
+2. **ChromaDB (`database/chroma_db/`)** — Managed by `VectorStore` (`src/vector_store.py`):
+   - Collection `research_papers` configured for cosine similarity (`hnsw:space: cosine`).
+   - Stores 384-dimensional L₂-normalized float embeddings paired with chunk text and page-level metadata (`document_id`, `paper_title`, `page_number`, `chunk_index`, `chunk_id`, `total_pages`).
+   - When a paper is detached or a conversation is deleted, vectors in ChromaDB are removed only if no other conversation still references that `document_id`.
+
+---
+
+## Testing and Verification
+
+### Run Compilation and Full Test Suite
 
 ```powershell
-# Run all 166 tests with verbose output
+.\venv\Scripts\python.exe -m compileall -q app.py config src utils tests
 .\venv\Scripts\pytest.exe -v
-
-# Run a specific module
-.\venv\Scripts\pytest.exe tests/test_rag_pipeline.py -v
 ```
 
-### Test Distribution
+### Latest Verified Test Run
 
-| Module | Tests | Type |
+- **Command:** `.\venv\Scripts\pytest.exe -v --tb=short`
+- **Result:** **220 passed, 0 failed, 0 skipped** in `149.36s` (Python `3.11.6`, `pytest 9.2.0`)
+
+| Test File | Tests | Scope |
 |---|---|---|
-| `test_imports.py` | 6 | Integration (real imports) |
-| `test_phase1_setup.py` | 4 | Integration (file system) |
-| `test_pdf_processor.py` | 11 | Unit + synthetic PDFs |
-| `test_text_cleaner.py` | 11 | Unit |
-| `test_text_chunker.py` | 8 | Unit |
-| `test_embeddings.py` | 12 | Integration (real model) |
-| `test_vector_store.py` | 13 | Integration (real ChromaDB) |
-| `test_retriever.py` | 13 | Unit (mocked store) |
-| `test_llm_service.py` | 15 | Unit (mocked API calls) |
-| `test_rag_pipeline.py` | 12 | Unit (mocked LLM + retriever) |
-| `test_summarizer.py` | 17 | Unit (mocked LLM + retriever) |
-| `test_comparator.py` | 11 | Unit (mocked LLM + retriever) |
-| `test_insights.py` | 13 | Unit (mocked LLM + retriever) |
-| `test_benchmark.py` | 20 | Unit + Integration (real embeddings) |
-| **Total** | **166** | |
+| `tests/test_answer_quality_and_sources.py` | 9 | Answer cleaning, citation aggregation, page ranges, Copy Answer, missing-info logic |
+| `tests/test_audit_fixes.py` | 13 | Multi-turn history, literature review, deduplication, balanced retrieval, isolation |
+| `tests/test_auth_and_results.py` | 10 | Registration, duplicate checks, username/email login, restart persistence, user isolation |
+| `tests/test_benchmark.py` | 20 | Latency profiling, Precision@K, Recall@K, MRR, citation bounds |
+| `tests/test_comparator.py` | 11 | Multi-paper comparison matrix & error propagation (mocked LLM/retriever) |
+| `tests/test_conversation_store.py` | 6 | SQLite conversation, message, and insight CRUD |
+| `tests/test_document_manager.py` | 7 | End-to-end PDF ingestion, scanned/encrypted rejection, deletion |
+| `tests/test_embeddings.py` | 12 | Real `all-MiniLM-L6-v2` 384-dim embeddings & normalization |
+| `tests/test_imports.py` | 6 | Dependency imports check |
+| `tests/test_insights.py` | 13 | Cross-paper trends, year detection, author-stated vs AI-inferred separation |
+| `tests/test_llm_service.py` | 19 | LLM client validation, config, and mocked error handling |
+| `tests/test_pdf_processor.py` | 11 | PyMuPDF parsing, page preservation, empty/corrupted/encrypted checks |
+| `tests/test_phase1_setup.py` | 4 | Directory & configuration validation |
+| `tests/test_rag_pipeline.py` | 12 | RAG prompt, retrieval, citation extraction, zero-context handling |
+| `tests/test_research_tools.py` | 5 | Literature review, methodology explainer, quiz, export formatting |
+| `tests/test_retriever.py` | 13 | Similarity ranking, filtering, threshold & failure handling |
+| `tests/test_summarizer.py` | 17 | 8-dimension & executive summarization (mocked LLM/retriever) |
+| `tests/test_text_chunker.py` | 8 | Sliding-window chunking, overlap, page isolation |
+| `tests/test_text_cleaner.py` | 11 | Whitespace, hyphen repair, math/code preservation |
+| `tests/test_vector_store.py` | 13 | Real ChromaDB persistence, upsert, search, delete |
+| **Total** | **220** | **220 passed, 0 failed, 0 skipped** |
 
-### Test Classification
-
-- **Unit tests (mocked):** LLM API calls, RAG pipeline, summarizer, comparator, insights, retriever. These use `unittest.mock` to simulate provider responses without real API calls.
-- **Integration tests (real execution):** Embeddings (actual `all-MiniLM-L6-v2` model), ChromaDB (actual database writes/reads), PDF processing (synthetic but real PyMuPDF parsing), imports.
-- **External API tests:** No tests make real LLM API calls to Groq, Gemini, or OpenAI. These are verified through manual end-to-end application usage.
-
-### Expected Results
-
-```
-166 passed in approximately 60–90 seconds
-```
+> Automated RAG/LLM tests mock external API calls; live Groq API Q&A, Summary, Comparison, Literature Review, Research Gaps, Methodology, and Key Findings were additionally verified manually against real uploaded PDFs in the running Streamlit app.
 
 ---
 
-## Known Limitations
+## Screenshots
 
-1. **No scanned PDF support:** The platform extracts text layer from PDFs using PyMuPDF. Scanned images or photo-PDFs with no text layer will return empty extraction. OCR (e.g., Tesseract) is not integrated.
+*(No image binaries are committed in the repository yet. Add captured screenshots under a local/tracked `screenshots/` folder and replace the placeholders below when ready.)*
 
-2. **LLM hallucination risk:** Even with temperature=0.0 and grounded prompts, LLMs can occasionally misrepresent retrieved context. Human review of critical answers is recommended.
+- **Login & Create Account (Dark Theme):** `[Placeholder — Login / Create Account screen]`
+- **Chat Workspace & PDF Upload Chips:** `[Placeholder — Chat tab with RAG response, Copy Answer, and expanded Sources & References]`
+- **Structured Summary & Comparison Tabs:** `[Placeholder — Summary and Comparison tabs]`
 
-3. **Context window limits:** Very large papers with many closely-matched chunks may exceed the LLM's context window. The system retrieves a fixed top-K chunks (default 5); increasing K may hit token limits.
+---
 
-4. **Page citation granularity:** Citations point to pages, not to line numbers or paragraphs. If a page contains multiple relevant claims, the reader must scan the page.
+## Current Limitations
 
-5. **Offline model loading:** `all-MiniLM-L6-v2` loads from local cache after the first download. The HuggingFace Hub is checked on startup; if offline, the cached version is used automatically.
-
-6. **Single ChromaDB collection:** All papers share one ChromaDB collection (`research_papers`). Very large corpora (thousands of papers) may require collection sharding, which is not implemented.
-
-7. **No authentication:** The Streamlit app has no login/authentication. Treat it as a local research tool, not a multi-user web service.
-
-8. **API rate limits:** Groq (free tier), Gemini (free tier), and OpenAI all enforce rate limits. The system does not implement automatic retry with exponential backoff.
+1. **No OCR for Scanned PDFs:** Papers that contain only scanned page images without an embedded text layer raise a clear warning instead of extracting text.
+2. **Page-Level Citation Granularity:** References track paper titles and page numbers/ranges rather than paragraph or bounding-box coordinates.
+3. **Browser Reload Requires Re-Login:** Session authentication resides in Streamlit `st.session_state`, so a hard browser refresh returns to the Login screen (registered accounts, chats, and indexed PDFs remain persisted on disk).
+4. **Groq Context & Rate Limits:** Very large multi-paper comparisons are bounded by retrieved chunk budgets and Groq API rate limits.
+5. **Clipboard iframe Permissions:** The **Copy Answer** component relies on browser Clipboard API / fallback copy support inside Streamlit's HTML component frame.
+6. **Human Verification for Academic Claims:** Although grounding prompts and `temperature=0.0` minimize hallucinations, researchers should verify critical claims directly against the cited pages in the original PDFs.
 
 ---
 
 ## Future Enhancements
 
-1. **OCR integration** for scanned PDFs (Tesseract, Google Vision API)
-2. **Multi-modal embeddings** for papers with figures, charts, and equations
-3. **Automatic paper ingestion** from arXiv API by DOI or paper ID
-4. **Re-ranking layer** (cross-encoder) on top of bi-encoder retrieval for higher precision
-5. **User authentication** and per-user document collections
-6. **Streaming LLM responses** for better UX on long answers
-7. **Automatic retry with exponential backoff** for API rate limit errors
-8. **Export to Word/PDF** for summaries and comparison matrices
-9. **Multi-language support** using multilingual Sentence Transformer models
-10. **Fine-tuning embeddings** on domain-specific scientific corpora for higher retrieval accuracy
+- OCR pipeline support (e.g., Tesseract) for scanned image-only academic PDFs.
+- Downloadable formatted **PDF** and **DOCX** exports directly from each research tab alongside **Copy Answer**.
+- Clickable page-preview drawer to inspect the exact source PDF page next to **Sources & References**.
+- Automatic citation import via arXiv ID or DOI.
+- Cross-encoder re-ranking on top of `all-MiniLM-L6-v2` vector retrieval for higher precision on large paper collections.
+- Token-streaming LLM responses in Chat and long-form synthesis tabs.
+
+---
+
+## Author and Repository
+
+- **Author:** `madhushreer56-spec` (`madhushree.r56@gmail.com`)
+- **GitHub Repository:** [https://github.com/madhushreer56-spec/AI-Research-Paper-Intelligence](https://github.com/madhushreer56-spec/AI-Research-Paper-Intelligence)
+- **Additional Documentation:** See the [docs/](docs/) folder for detailed technical references ([ARCHITECTURE.md](docs/ARCHITECTURE.md), [RAG_WORKFLOW.md](docs/RAG_WORKFLOW.md), [DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md), [EVALUATION.md](docs/EVALUATION.md), [API_AND_CONFIGURATION.md](docs/API_AND_CONFIGURATION.md), and [INTERVIEW_PREPARATION.md](docs/INTERVIEW_PREPARATION.md)).
