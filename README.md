@@ -26,7 +26,7 @@ Every core stage — PDF parsing, text cleaning, page-isolated chunking, vector 
 14. [Authentication and Conversation Management](#authentication-and-conversation-management)
 15. [Database and Vector Storage Overview](#database-and-vector-storage-overview)
 16. [Testing and Verification](#testing-and-verification)
-17. [Screenshots](#screenshots)
+17. [Application Screenshots](#application-screenshots)
 18. [Current Limitations](#current-limitations)
 19. [Future Enhancements](#future-enhancements)
 20. [Author and Repository](#author-and-repository)
@@ -392,13 +392,32 @@ ResearchMate AI uses two complementary local stores under `database/`:
 
 ---
 
-## Screenshots
+## Application Screenshots
 
-*(No image binaries are committed in the repository yet. Add captured screenshots under a local/tracked `screenshots/` folder and replace the placeholders below when ready.)*
+### Login / Create Account
+Secure SQLite-backed authentication interface with **Login** and **Create Account** options in the dark academic theme.
 
-- **Login & Create Account (Dark Theme):** `[Placeholder — Login / Create Account screen]`
-- **Chat Workspace & PDF Upload Chips:** `[Placeholder — Chat tab with RAG response, Copy Answer, and expanded Sources & References]`
-- **Structured Summary & Comparison Tabs:** `[Placeholder — Summary and Comparison tabs]`
+![Login / Create Account](Screenshots/login.png)
+
+### Main Chat Interface
+Conversational RAG workspace with direct PDF attachment inside the chat bar, structured answers, **Copy Answer**, and collapsible **Sources & References**.
+
+![Main Chat Interface](Screenshots/chat.png)
+
+### Research Paper Summary
+Structured paper summary presenting executive overview and technical dimensions cleanly without repetitive inline citation clutter.
+
+![Research Paper Summary](Screenshots/summary.png)
+
+### Research Paper Comparison
+Side-by-side multi-paper comparison matrix contrasting methodologies, models, datasets, results, differences, and research gaps.
+
+![Research Paper Comparison](Screenshots/comparison.png)
+
+### Research Literature Review
+Connected academic synthesis across uploaded papers with clean section headings, copy-ready formatting, and consolidated references.
+
+![Research Literature Review](Screenshots/literature_review.png)
 
 ---
 
